@@ -83,6 +83,7 @@ from media_bot_v2.providers.health import ProviderHealthTracker
 from media_bot_v2.providers.registry import ProviderRegistry
 from media_bot_v2.queue.limiter import ConcurrencyLimiter
 from media_bot_v2.telegram import settings_menu, texts
+from media_bot_v2.telegram.admin import register_admin_handlers
 from media_bot_v2.telegram.callback_data import decode, encode
 from media_bot_v2.telegram.delivery import DeliveryOptions
 from media_bot_v2.telegram.error_report import ErrorReporter, classify_kind
@@ -457,6 +458,9 @@ def register_handlers(
     page_scan_max_candidates: int = 20,
     page_scan_ttl_seconds: int = 600,
     page_scan_max_per_hour: int = 20,
+    owner_ids: list[int] | None = None,
+    uv_bin: str | None = None,
+    admin_exit: Callable[[], None] | None = None,
 ) -> None:
     quality_store = QualitySelectionStore()
     if retry_store is None:
@@ -518,6 +522,14 @@ def register_handlers(
     )
     if limiter is None:
         limiter = ConcurrencyLimiter(global_limit=100, per_user_limit=2)
+    register_admin_handlers(
+        client,
+        owner_ids=owner_ids or [],
+        limiter=limiter,
+        archive_channel=archive_channel,
+        uv_bin=uv_bin,
+        **({"exit_func": admin_exit} if admin_exit is not None else {}),
+    )
     if video_cache_store is None:
         video_cache_store = VideoCacheStore(session_factory)
     if health_tracker is None:

@@ -166,6 +166,8 @@ def main() -> None:
         free_download=settings.weekly_credits,
         pipeline=pipeline,
         archive_channel=settings.archive_channel,
+        owner_ids=settings.owner_ids,
+        uv_bin=settings.uv_bin,
         upload_workers=settings.upload_workers,
         upload_connections=settings.upload_connections,
         max_download_size=settings.max_download_size,

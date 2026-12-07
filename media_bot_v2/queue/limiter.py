@@ -26,9 +26,15 @@ class ConcurrencyLimiter:
     def __init__(self, *, global_limit: int, per_user_limit: int) -> None:
         self._global = asyncio.Semaphore(global_limit)
         self._per_user_limit = per_user_limit
+        self._active = 0
         self._per_user: dict[int, asyncio.Semaphore] = defaultdict(
             lambda: asyncio.Semaphore(per_user_limit)
         )
+
+    @property
+    def active_count(self) -> int:
+        """Requests inside `slot()`: running or queued for a slot."""
+        return self._active
 
     def for_user(self, user_id: int) -> asyncio.Semaphore:
         return self._per_user[user_id]
@@ -45,6 +51,17 @@ class ConcurrencyLimiter:
         already exhausted, so the caller can tell the user they're queued
         instead of leaving them staring at a message that hasn't moved.
         """
+        self._active += 1
+        try:
+            async with self._slot(user_id, on_wait):
+                yield
+        finally:
+            self._active -= 1
+
+    @asynccontextmanager
+    async def _slot(
+        self, user_id: int, on_wait: Callable[[], Awaitable[None]] | None
+    ) -> AsyncIterator[None]:
         user_semaphore = self.for_user(user_id)
         must_wait = self._global.locked() or user_semaphore.locked()
         if must_wait and on_wait is not None:

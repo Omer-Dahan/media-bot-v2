@@ -752,3 +752,23 @@ def format_failure_summary(attempts: list[tuple[str, str]]) -> str:
     for route_name, reason in attempts:
         lines.append(f"• {route_name}: {reason}")
     return "\n".join(lines)
+
+
+# --- Owner-only /admin screen (never listed in HELP) ---
+ADMIN_BTN_CHECK = "🔍 בדיקת עדכון"
+ADMIN_BTN_UPDATE = "⬆️ עדכן והפעל מחדש"
+ADMIN_BTN_CONFIRM = "✅ כן, עדכן"
+ADMIN_BTN_CANCEL = "↩️ ביטול"
+ADMIN_SCREEN = "🛠 **ניהול**\n\nyt-dlp: `{ytdlp}`\nyt-dlp-ejs: `{ejs}`"
+ADMIN_CHECKING = "🔍 בודק גרסאות ב-PyPI..."
+ADMIN_LATEST = "\n\nב-PyPI:\nyt-dlp: `{ytdlp}`\nyt-dlp-ejs: `{ejs}`"
+ADMIN_UP_TO_DATE = "\n\n✅ הכול מעודכן."
+ADMIN_UPDATE_AVAILABLE = "\n\n⬆️ יש עדכון זמין."
+ADMIN_CHECK_FAILED = "\n\n❌ לא הצלחתי להגיע ל-PyPI. נסה שוב בעוד רגע."
+ADMIN_CONFIRM = "⚠️ לעדכן את yt-dlp ולהפעיל את הבוט מחדש?\nההפעלה מחדש תופסק לכמה שניות."
+ADMIN_BUSY = "⏳ יש כרגע הורדות או העלאות פעילות ({count}).\n➡️ נסה שוב כשהתור ריק."
+ADMIN_UPDATING = "⏳ מעדכן ומאמת... זה יכול לקחת כמה דקות."
+ADMIN_UPDATE_OK = "✅ העדכון הצליח.\nyt-dlp: `{old_y}` ← `{new_y}`\nyt-dlp-ejs: `{old_e}` ← `{new_e}`\n\n🔄 מפעיל מחדש עכשיו."
+ADMIN_UPDATE_FAILED = "❌ העדכון נכשל, הבוט ממשיך לפעול.\nסיבה: {reason}"
+ADMIN_UPDATE_FAILED_ROLLED_BACK = "\n↩️ הגרסאות הקודמות שוחזרו."
+ADMIN_ALERT = "⚠️ עדכון yt-dlp נכשל\nסיבה: {reason}"
