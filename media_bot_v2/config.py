@@ -129,6 +129,8 @@ class Settings(BaseSettings):
     # see docs/DEPLOY.md). Optional: only used by media_bot_v2.preflight to verify the
     # provider is reachable before cutover; the engine itself only consumes POTOKEN above.
     potoken_provider_url: str | None = Field(default=None, validation_alias="POTOKEN_PROVIDER_URL")
+    # Path to the uv binary used by the manual yt-dlp updater (default: found on PATH).
+    uv_bin: str | None = Field(default=None, validation_alias="UV_BIN")
     youtube_cookies_file: str | None = Field(default=None, validation_alias="YOUTUBE_COOKIES_FILE")
     youtube_player_client: str | None = Field(
         default=None,
