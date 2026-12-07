@@ -358,6 +358,10 @@ To deploy updates cleanly to the production server:
 cd /opt/media-bot-v2 && git pull && uv sync && sudo systemctl restart download-bot.service && sudo journalctl -u download-bot.service -f
 ```
 
+### Owner Update Flow (yt-dlp)
+
+The owner-only `/admin` screen shows the installed yt-dlp version and offers an update button. The update is manual only: nothing runs on a schedule and no other user can trigger it. It installs the new packages with `uv pip install`, verifies that they import and run, rolls back to the previous versions if verification fails, and only then exits the process so systemd restarts the bot on the new versions (the sample unit uses `Restart=always` for this reason). `uv pip install` does not touch `uv.lock`, so the next `uv sync` restores the pinned versions by design. Commit a lockfile bump if you want the update to persist. Set `UV_BIN` if `uv` is not on the service's `PATH`.
+
 > [!IMPORTANT]
 > **Single Session Consumer Rule**: Never run both the old bot and `media-bot-v2` against the same `BOT_TOKEN` concurrently. Stop the old bot service before launching the new service.
 
@@ -508,6 +512,7 @@ media-bot-v2/
 | `FORCE_IPV4` | Network | Force IPv4 connections for yt-dlp (bypasses broken IPv6 routing to YouTube) | `false` |
 | `POTOKEN` | YouTube | Static YouTube Proof-of-Origin token | `None` |
 | `POTOKEN_PROVIDER_URL` | YouTube | Health-check URL for external PO token provider service | `None` |
+| `UV_BIN` | YouTube | Path to the `uv` binary used by the `/admin` yt-dlp updater | found on `PATH` |
 | `YOUTUBE_COOKIES_FILE` | YouTube | Path to Netscape cookies file for age-gated YouTube content | `None` |
 | `YOUTUBE_PLAYER_CLIENT` | YouTube | Override yt-dlp player client; tested 16/10/2026 on a no-Docker, no-PO-token-provider host - `tv` fails to reload, `mweb` hits a 403 or falls back to the basic format without a GVS PO token, `visionos` downloaded at 100% with no PO token; legacy alias `PLAYER_CLIENT` still works | `None` |
 | `YOUTUBE_JS_RUNTIMES` | YouTube | Comma-separated JS runtimes for `yt-dlp-ejs` challenges; legacy alias `JS_RUNTIMES` still works | `None` (engine falls back to `deno,node`; `bun` is only used if explicitly listed here) |

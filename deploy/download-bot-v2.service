@@ -45,8 +45,12 @@ StandardOutput=journal
 StandardError=journal
 
 # Restart policy: come back after a crash, but don't hot-loop against a
-# persistent failure (bad token, DB unreachable).
-Restart=on-failure
+# persistent failure (bad token, DB unreachable). This is Restart=always
+# (not on-failure) because the owner's manual yt-dlp update from /admin
+# ends with a deliberate process exit (code 75) so the new packages get
+# loaded; always also restarts after a clean exit 0, which on-failure would
+# leave down, so the bot can never stay stopped after an update. An explicit `systemctl stop` is still honoured by systemd.
+Restart=always
 RestartSec=10
 
 # Graceful shutdown: Telethon's run_until_disconnected() exits its event
