@@ -306,3 +306,74 @@ def test_token_is_cached_across_downloads(tmp_path: Path):
         _run(engine.download("https://redd.it/abc123", dest_dir=tmp_path))
 
     mock_fetch_token.assert_called_once()
+
+
+# --- share links (/r/<sub>/s/<id>) ---
+
+SHARE_URL = "https://www.reddit.com/r/daddyslittlegirlz/s/NqHM5cDjYk"
+
+
+class _Resp:
+    def __init__(self, status: int, location: str | None = None):
+        self.status_code = status
+        self.headers = {"Location": location} if location else {}
+
+
+def test_share_url_matches_but_has_no_id():
+    assert reddit_engine.matches_reddit_url(SHARE_URL) is True
+    assert reddit_engine.is_reddit_share_url(SHARE_URL) is True
+    assert reddit_engine.extract_reddit_id(SHARE_URL) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.reddit.com/r/videos/comments/abc123/t/",
+        "https://reddit.com/comments/abc123",
+        "https://redd.it/abc123",
+    ],
+)
+def test_old_forms_still_match_and_are_not_share(url: str):
+    assert reddit_engine.matches_reddit_url(url) is True
+    assert reddit_engine.is_reddit_share_url(url) is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://i.redd.it/abc123.jpg", "https://v.redd.it/abc123/DASH_720.mp4"],
+)
+def test_direct_media_not_matched_by_reddit(url: str):
+    assert reddit_engine.matches_reddit_url(url) is False
+
+
+def test_share_url_resolves_to_post_id():
+    loc = "https://www.reddit.com/r/daddyslittlegirlz/comments/1abcde/title/?share_id=x"
+    with patch.object(reddit_engine.requests, "get", return_value=_Resp(302, loc)) as g:
+        out = reddit_engine.resolve_reddit_share_url(SHARE_URL, "tok", "ua", 5, False)
+    assert reddit_engine.extract_reddit_id(out) == "1abcde"
+    assert g.call_args.args[0] == "https://oauth.reddit.com/r/daddyslittlegirlz/s/NqHM5cDjYk"
+    assert g.call_args.kwargs["allow_redirects"] is False
+
+
+def test_share_redirect_off_reddit_is_rejected():
+    with (
+        patch.object(reddit_engine.requests, "get", return_value=_Resp(302, "https://evil.example/x")),
+        pytest.raises(RedditDownloadError),
+    ):
+        reddit_engine.resolve_reddit_share_url(SHARE_URL, "tok", "ua", 5, False)
+
+
+def test_share_download_uses_resolved_post_id(tmp_path: Path):
+    engine = _engine()
+    out = tmp_path / "v.mp4"
+    out.write_bytes(b"data")
+    loc = "https://www.reddit.com/r/daddyslittlegirlz/comments/1abcde/title/"
+    with (
+        patch.object(reddit_engine, "_fetch_access_token", return_value=("tok", 3600.0)),
+        patch.object(reddit_engine.requests, "get", return_value=_Resp(302, loc)),
+        patch.object(reddit_engine, "_fetch_post", return_value=_post_data()) as fp,
+        patch.object(reddit_engine, "download_hls") as dl,
+    ):
+        dl.return_value = DownloadResult(file_paths=[str(out)], title="x")
+        _run(engine.download(SHARE_URL, dest_dir=tmp_path))
+    assert fp.call_args.args[0] == "1abcde"

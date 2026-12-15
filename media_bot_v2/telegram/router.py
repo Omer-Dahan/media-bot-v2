@@ -727,8 +727,14 @@ def register_handlers(
                         max_height=reddit_max_height,
                         force_ipv4=force_ipv4,
                     )
+                    try:
+                        id_url = await run_in_thread(engine.resolve_share_url, job_url)
+                    except RedditDownloadError:
+                        # Resolution failure surfaces from engine.download with
+                        # the proper user-facing error; the key is irrelevant then.
+                        id_url = job_url
                     cache_key = compute_cache_key(
-                        extract_reddit_id(job_url) or job_url, "reddit", delivery.send_as
+                        extract_reddit_id(id_url) or job_url, "reddit", delivery.send_as
                     )
                 else:  # direct
                     if job_quality and job_quality.startswith("hls-window:"):

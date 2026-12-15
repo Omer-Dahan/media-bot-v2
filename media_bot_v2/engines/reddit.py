@@ -33,7 +33,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 import urllib3.util.connection as urllib3_cn
@@ -65,6 +65,8 @@ _FFMPEG_MUX_TIMEOUT = 180.0
 
 _REDDIT_SUB_COMMENTS_RE = re.compile(r"^/r/[^/]+/comments/([0-9a-zA-Z]+)(?:/.*)?$")
 _REDDIT_BARE_COMMENTS_RE = re.compile(r"^/comments/([0-9a-zA-Z]+)(?:/.*)?$")
+_REDDIT_SHARE_RE = re.compile(r"^/r/[^/]+/s/([0-9a-zA-Z]+)/?$")
+_MAX_SHARE_HOPS = 3
 _REDDIT_SHORT_ID_RE = re.compile(r"^/([0-9a-zA-Z]+)/?$")
 
 
@@ -100,8 +102,23 @@ def matches_reddit_url(url: str) -> bool:
         return False
     path = parsed.path or "/"
     if kind == "reddit.com":
-        return bool(_REDDIT_SUB_COMMENTS_RE.match(path) or _REDDIT_BARE_COMMENTS_RE.match(path))
+        return bool(
+            _REDDIT_SUB_COMMENTS_RE.match(path)
+            or _REDDIT_BARE_COMMENTS_RE.match(path)
+            or _REDDIT_SHARE_RE.match(path)
+        )
     return bool(_REDDIT_SHORT_ID_RE.match(path))
+
+
+def is_reddit_share_url(url: str) -> bool:
+    """`reddit.com/r/<sub>/s/<id>` app share links: they name no post id and
+    must be resolved through a redirect first (`resolve_reddit_share_url`)."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    host = (parsed.netloc or "").split(":")[0]
+    return _reddit_host_kind(host) == "reddit.com" and bool(_REDDIT_SHARE_RE.match(parsed.path or "/"))
 
 
 def extract_reddit_id(url: str) -> str | None:
@@ -206,6 +223,51 @@ def _fetch_post(post_id: str, token: str, user_agent: str, timeout: float, force
         raise RedditDownloadError(texts.REDDIT_NETWORK_ERROR) from exc
 
 
+def resolve_reddit_share_url(
+    url: str, token: str, user_agent: str, timeout: float, force_ipv4: bool
+) -> str:
+    """Resolve a `/r/<sub>/s/<id>` share link to its `/comments/<id>` URL by
+    following the redirect on `oauth.reddit.com` (anonymous requests get 403
+    from this host). Like facebook.resolve_facebook_url, redirects are
+    followed manually and a hop that leaves reddit.com is never fetched.
+    Unlike it, failure raises `RedditDownloadError`: a share link has no
+    usable id, so there is nothing to fall back to. Non-share URLs are
+    returned unchanged."""
+    if not is_reddit_share_url(url):
+        return url
+    current = f"https://oauth.reddit.com{urlparse(url).path}"
+    headers = {"Authorization": f"bearer {token}", "User-Agent": user_agent}
+    for _ in range(_MAX_SHARE_HOPS):
+        try:
+            with _maybe_force_ipv4(force_ipv4):
+                response = requests.get(current, headers=headers, timeout=timeout, allow_redirects=False)
+        except requests.RequestException as exc:
+            raise RedditDownloadError(texts.REDDIT_NETWORK_ERROR) from exc
+        status = response.status_code
+        if status in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location")
+            if not location:
+                raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+            nxt = urljoin(current, location)
+            nxt_host = (urlparse(nxt).netloc or "").split(":")[0]
+            if _reddit_host_kind(nxt_host) != "reddit.com":
+                raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+            if _REDDIT_SUB_COMMENTS_RE.match(urlparse(nxt).path) or _REDDIT_BARE_COMMENTS_RE.match(
+                urlparse(nxt).path
+            ):
+                return nxt
+            current = f"https://oauth.reddit.com{urlparse(nxt).path}"
+            continue
+        if status in (401, 403):
+            raise RedditDownloadError(texts.REDDIT_PRIVATE_OR_LOGIN)
+        if status == 429:
+            raise RedditDownloadError(texts.REDDIT_RATE_LIMITED)
+        if status == 404:
+            raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+        raise RedditDownloadError(texts.REDDIT_NETWORK_ERROR)
+    raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+
+
 class RedditEngine(BaseEngine):
     """Reddit video engine using app-only OAuth + the existing HLS engine."""
 
@@ -234,6 +296,17 @@ class RedditEngine(BaseEngine):
     def matches(self, url: str) -> bool:
         return matches_reddit_url(url)
 
+    def resolve_share_url(self, url: str) -> str:
+        """Sync (call via run_in_thread). Share links become the real
+        `/comments/<id>` URL; every other URL is returned untouched without
+        any network or credential use."""
+        if not is_reddit_share_url(url):
+            return url
+        if not self._client_id or not self._client_secret:
+            raise RedditDownloadError(texts.REDDIT_NOT_CONFIGURED)
+        token = _get_access_token(self._client_id, self._client_secret, self._user_agent, _REQUEST_TIMEOUT)
+        return resolve_reddit_share_url(url, token, self._user_agent, _REQUEST_TIMEOUT, self._force_ipv4)
+
     async def download(
         self,
         url: str,
@@ -257,6 +330,7 @@ class RedditEngine(BaseEngine):
     ) -> DownloadResult:
         if not self._client_id or not self._client_secret:
             raise RedditDownloadError(texts.REDDIT_NOT_CONFIGURED)
+        url = self.resolve_share_url(url)
         post_id = extract_reddit_id(url)
         if not post_id:
             raise UnsupportedUrlError(texts.UNSUPPORTED_URL)
