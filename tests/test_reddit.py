@@ -153,13 +153,22 @@ def _engine(**overrides) -> RedditEngine:
 # --- no credentials ---
 
 
-def test_no_credentials_raises_not_configured(tmp_path: Path):
+def test_no_credentials_goes_keyless_not_oauth(tmp_path: Path):
     engine = RedditEngine(max_download_size=4 * 1024 * 1024 * 1024, client_id=None, client_secret=None)
-    with patch.object(reddit_engine, "_fetch_post") as mock_fetch_post:
-        with pytest.raises(RedditDownloadError) as exc_info:
-            _run(engine.download("https://redd.it/abc123", dest_dir=tmp_path))
-        assert str(exc_info.value) == texts.REDDIT_NOT_CONFIGURED
-        mock_fetch_post.assert_not_called()
+    engine._client_id = engine._client_secret = None
+    out = tmp_path / "v.mp4"
+    out.write_bytes(b"data")
+    with (
+        patch.object(reddit_engine, "_fetch_access_token") as tok,
+        patch.object(reddit_engine, "_fetch_post") as oauth_fetch,
+        patch.object(reddit_engine, "_fetch_post_keyless", return_value=_post_data()) as keyless,
+        patch.object(reddit_engine, "download_hls") as dl,
+    ):
+        dl.return_value = DownloadResult(file_paths=[str(out)], title="x")
+        _run(engine.download("https://redd.it/abc123", dest_dir=tmp_path))
+    tok.assert_not_called()
+    oauth_fetch.assert_not_called()
+    keyless.assert_called_once()
 
 
 # --- hls_url path ---
@@ -377,3 +386,153 @@ def test_share_download_uses_resolved_post_id(tmp_path: Path):
         dl.return_value = DownloadResult(file_paths=[str(out)], title="x")
         _run(engine.download(SHARE_URL, dest_dir=tmp_path))
     assert fp.call_args.args[0] == "1abcde"
+
+
+# --- keyless mode (Arctic Shift, anonymous share links, RedGIFs) ---
+
+
+class _JsonResp:
+    def __init__(self, status: int, payload=None):
+        self.status_code = status
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+def _keyless_engine() -> RedditEngine:
+    eng = RedditEngine(max_download_size=4 * 1024 * 1024 * 1024)
+    eng._client_id = eng._client_secret = None
+    return eng
+
+
+def test_keyless_share_resolves_301_with_browser_ua():
+    loc = "https://www.reddit.com/r/daddyslittlegirlz/comments/1abcde/title/?share_id=x"
+    with patch.object(reddit_engine.requests, "head", return_value=_Resp(301, loc)) as h:
+        out = reddit_engine.resolve_reddit_share_url_keyless(SHARE_URL, 5, False)
+    assert reddit_engine.extract_reddit_id(out) == "1abcde"
+    assert h.call_args.args[0] == "https://www.reddit.com/r/daddyslittlegirlz/s/NqHM5cDjYk"
+    assert "Chrome/" in h.call_args.kwargs["headers"]["User-Agent"]
+    assert h.call_args.kwargs["allow_redirects"] is False
+
+
+def test_keyless_share_rejects_off_reddit_redirect():
+    with (
+        patch.object(reddit_engine.requests, "head", return_value=_Resp(301, "https://evil.example/x")),
+        pytest.raises(RedditDownloadError),
+    ):
+        reddit_engine.resolve_reddit_share_url_keyless(SHARE_URL, 5, False)
+
+
+def test_engine_resolve_share_url_keyless_when_unconfigured():
+    loc = "https://www.reddit.com/r/s/comments/1abcde/t/"
+    with patch.object(reddit_engine.requests, "head", return_value=_Resp(301, loc)):
+        assert _keyless_engine().resolve_share_url(SHARE_URL) == loc
+
+
+def test_keyless_fetch_post_parses_archive_payload():
+    with patch.object(reddit_engine.requests, "get", return_value=_JsonResp(200, {"data": [{"title": "t"}]})) as g:
+        assert reddit_engine._fetch_post_keyless("abc123", 5) == {"title": "t"}
+    assert g.call_args.kwargs["params"] == {"ids": "abc123"}
+
+
+def test_keyless_fetch_post_unreachable_and_missing():
+    with (
+        patch.object(reddit_engine.requests, "get", side_effect=reddit_engine.requests.ConnectionError()),
+        pytest.raises(RedditDownloadError) as e,
+    ):
+        reddit_engine._fetch_post_keyless("abc123", 5)
+    assert str(e.value) == texts.REDDIT_ARCHIVE_UNREACHABLE
+    with (
+        patch.object(reddit_engine.requests, "get", return_value=_JsonResp(200, {"data": []})),
+        pytest.raises(RedditDownloadError) as e,
+    ):
+        reddit_engine._fetch_post_keyless("abc123", 5)
+    assert str(e.value) == texts.REDDIT_NOT_FOUND
+
+
+def test_keyless_native_video_hls_path(tmp_path: Path):
+    out = tmp_path / "hls.mp4"
+    out.write_bytes(b"data")
+    archive = {"data": [_post_data(title="native")]}
+    with (
+        patch.object(reddit_engine.requests, "get", return_value=_JsonResp(200, archive)),
+        patch.object(reddit_engine, "download_hls") as dl,
+    ):
+        dl.return_value = DownloadResult(file_paths=[str(out)], title="x")
+        result = _run(_keyless_engine().download("https://redd.it/abc123", dest_dir=tmp_path))
+    assert dl.call_args[0][0] == "https://v.redd.it/abc123/HLSPlaylist.m3u8"
+    assert result.title == "native"
+
+
+def test_keyless_native_video_fallback_path(tmp_path: Path):
+    post = _post_data(hls_url=None, fallback_url="https://v.redd.it/abc123/CMAF_360.mp4?source=fallback")
+
+    def fake_stream(self, url, dest_path, cancel_token):
+        dest_path.write_bytes(b"video")
+
+    with (
+        patch.object(reddit_engine.requests, "get", return_value=_JsonResp(200, {"data": [post]})),
+        patch.object(RedditEngine, "_stream_download", fake_stream),
+        patch.object(RedditEngine, "_probe_audio_url", return_value=False),
+    ):
+        result = _run(_keyless_engine().download("https://redd.it/abc123", dest_dir=tmp_path))
+    assert Path(result.file_paths[0]).exists()
+
+
+def test_redgifs_post_uses_redgifs_path(tmp_path: Path):
+    post = _post_data(no_video=True)
+    post["url"] = "https://redgifs.com/watch/silkyinconsequentialgodwit"
+    out = tmp_path / "gif.mp4"
+    out.write_bytes(b"data")
+    with (
+        patch.object(reddit_engine.requests, "get", return_value=_JsonResp(200, {"data": [post]})),
+        patch.object(reddit_engine, "_redgifs_download_sync") as rg,
+    ):
+        rg.return_value = DownloadResult(file_paths=[str(out)], title="gifid")
+        result = _run(_keyless_engine().download("https://redd.it/abc123", dest_dir=tmp_path))
+    assert rg.call_args[0][0] == post["url"]
+    assert result.title == "a reddit video"
+
+
+def test_redgifs_url_in_crosspost_parent(tmp_path: Path):
+    parent = _post_data(no_video=True)
+    parent["url_overridden_by_dest"] = "https://www.redgifs.com/watch/abc"
+    post = _post_data(no_video=True, crosspost=[parent])
+    out = tmp_path / "gif.mp4"
+    out.write_bytes(b"data")
+    with (
+        patch.object(reddit_engine.requests, "get", return_value=_JsonResp(200, {"data": [post]})),
+        patch.object(reddit_engine, "_redgifs_download_sync") as rg,
+    ):
+        rg.return_value = DownloadResult(file_paths=[str(out)], title="g")
+        _run(_keyless_engine().download("https://redd.it/abc123", dest_dir=tmp_path))
+    assert rg.call_args[0][0] == "https://www.redgifs.com/watch/abc"
+
+
+def test_keyless_gallery_post_still_no_video(tmp_path: Path):
+    post = _post_data(no_video=True)
+    post["is_gallery"] = True
+    post["url"] = "https://www.reddit.com/gallery/abc123"
+    with (
+        patch.object(reddit_engine.requests, "get", return_value=_JsonResp(200, {"data": [post]})),
+        pytest.raises(RedditDownloadError) as e,
+    ):
+        _run(_keyless_engine().download("https://redd.it/abc123", dest_dir=tmp_path))
+    assert str(e.value) == texts.REDDIT_NO_VIDEO
+
+
+def test_configured_credentials_use_oauth_not_keyless(tmp_path: Path):
+    out = tmp_path / "v.mp4"
+    out.write_bytes(b"data")
+    with (
+        patch.object(reddit_engine, "_fetch_access_token", return_value=("tok", 3600.0)) as tok,
+        patch.object(reddit_engine, "_fetch_post", return_value=_post_data()) as oauth_fetch,
+        patch.object(reddit_engine, "_fetch_post_keyless") as keyless,
+        patch.object(reddit_engine, "download_hls") as dl,
+    ):
+        dl.return_value = DownloadResult(file_paths=[str(out)], title="x")
+        _run(_engine().download("https://redd.it/abc123", dest_dir=tmp_path))
+    tok.assert_called_once()
+    oauth_fetch.assert_called_once()
+    keyless.assert_not_called()

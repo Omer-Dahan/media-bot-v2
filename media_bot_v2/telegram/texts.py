@@ -119,6 +119,9 @@ FACEBOOK_GENERIC_FAILURE = "❌ ההורדה מפייסבוק נכשלה.\n➡�
 REDDIT_NOT_CONFIGURED = (
     "🔴 הורדה מרדיט עדיין לא מופעלת בשרת.\n➡️ צריך להוסיף REDDIT_CLIENT_ID ו-REDDIT_CLIENT_SECRET."
 )
+REDDIT_ARCHIVE_UNREACHABLE = (
+    "❌ שירות המידע של רדיט לא זמין כרגע.\n➡️ נסה שוב בעוד מספר דקות."
+)
 REDDIT_NO_VIDEO = "📄 הפוסט הזה לא מכיל וידאו. (גלריות ותמונות מרדיט עדיין לא נתמכות)"
 REDDIT_NOT_FOUND = "❌ הפוסט לא נמצא. ייתכן שהוא נמחק או שהקישור שגוי."
 REDDIT_PRIVATE_OR_LOGIN = "🔒 הפוסט הזה פרטי או דורש התחברות, ואין לי גישה אליו."

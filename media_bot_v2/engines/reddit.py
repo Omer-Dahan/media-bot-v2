@@ -6,6 +6,11 @@ This engine only handles post URLs (`reddit.com/.../comments/<id>` or bare
 `redd.it/<id>`), per `matches_reddit_url`. Direct media URLs like
 `v.redd.it/<id>/DASH_720.mp4` or `i.redd.it/<id>.jpg` stay on `DirectEngine`.
 
+Keyless mode (no client id/secret, or OAuth failed): post metadata comes
+from the Arctic Shift archive API, share links resolve through an anonymous
+HEAD with a full browser User-Agent, and posts that link to RedGIFs are
+handed to the RedGIFs engine.
+
 Anonymous access to Reddit's own JSON/API endpoints is blocked from this
 host (verified 2026-11-04: `old.reddit.com/.../.json` and
 `api.reddit.com/...` both return HTTP 403 from any User-Agent). The OAuth
@@ -47,6 +52,8 @@ from media_bot_v2.engines.base import (
     UnsupportedUrlError,
 )
 from media_bot_v2.engines.hls import HlsDownloadError, HlsUnsupportedError, download_hls
+from media_bot_v2.engines.redgifs import RedGifsDownloadError, extract_redgifs_id
+from media_bot_v2.engines.redgifs import _download_sync as _redgifs_download_sync
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError, safe_request
 from media_bot_v2.engines.ytdlp_support import rename_to_safe_display_name
 from media_bot_v2.executor import run_in_thread
@@ -60,6 +67,12 @@ _DEFAULT_USER_AGENT = "linux:media-bot-v2:1.0 (by /u/media_bot)"
 _TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 _TOKEN_REFRESH_MARGIN_SECONDS = 60
 _REQUEST_TIMEOUT = 15
+_ARCHIVE_POSTS_URL = "https://arctic-shift.photon-reddit.com/api/posts/ids"
+# Reddit answers a short UA with 403 on anonymous share-link HEADs.
+_BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
 _CHUNK_SIZE = 1024 * 1024
 _FFMPEG_MUX_TIMEOUT = 180.0
 
@@ -223,6 +236,77 @@ def _fetch_post(post_id: str, token: str, user_agent: str, timeout: float, force
         raise RedditDownloadError(texts.REDDIT_NETWORK_ERROR) from exc
 
 
+def _fetch_post_keyless(post_id: str, timeout: float) -> dict:
+    """Post metadata from the Arctic Shift community archive (no key, no
+    uptime guarantee): one request, Reddit submission JSON shape."""
+    try:
+        response = requests.get(
+            _ARCHIVE_POSTS_URL,
+            params={"ids": post_id},
+            headers={"User-Agent": _BROWSER_USER_AGENT},
+            timeout=timeout,
+        )
+    except requests.RequestException as exc:
+        raise RedditDownloadError(texts.REDDIT_ARCHIVE_UNREACHABLE) from exc
+    status = response.status_code
+    if status == 429:
+        raise RedditDownloadError(texts.REDDIT_RATE_LIMITED)
+    if status >= 400:
+        raise RedditDownloadError(texts.REDDIT_ARCHIVE_UNREACHABLE)
+    try:
+        data = response.json()["data"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise RedditDownloadError(texts.REDDIT_ARCHIVE_UNREACHABLE) from exc
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+    return data[0]
+
+
+def resolve_reddit_share_url_keyless(url: str, timeout: float, force_ipv4: bool) -> str:
+    """Anonymous share-link resolution: HEAD on www.reddit.com with a full
+    browser User-Agent, redirects followed manually, hops that leave
+    reddit.com rejected. Non-share URLs are returned unchanged."""
+    if not is_reddit_share_url(url):
+        return url
+    current = f"https://www.reddit.com{urlparse(url).path}"
+    headers = {"User-Agent": _BROWSER_USER_AGENT}
+    for _ in range(_MAX_SHARE_HOPS):
+        try:
+            with _maybe_force_ipv4(force_ipv4):
+                response = requests.head(current, headers=headers, timeout=timeout, allow_redirects=False)
+        except requests.RequestException as exc:
+            raise RedditDownloadError(texts.REDDIT_NETWORK_ERROR) from exc
+        status = response.status_code
+        if status in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location")
+            if not location:
+                raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+            nxt = urljoin(current, location)
+            parsed = urlparse(nxt)
+            if parsed.scheme != "https" or _reddit_host_kind((parsed.netloc or "").split(":")[0]) != "reddit.com":
+                raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+            if _REDDIT_SUB_COMMENTS_RE.match(parsed.path) or _REDDIT_BARE_COMMENTS_RE.match(parsed.path):
+                return nxt
+            current = f"https://www.reddit.com{parsed.path}"
+            continue
+        if status in (401, 403):
+            raise RedditDownloadError(texts.REDDIT_PRIVATE_OR_LOGIN)
+        if status == 429:
+            raise RedditDownloadError(texts.REDDIT_RATE_LIMITED)
+        if status == 404:
+            raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+        raise RedditDownloadError(texts.REDDIT_NETWORK_ERROR)
+    raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
+
+
+def _redgifs_url_of(post: dict) -> str | None:
+    for key in ("url_overridden_by_dest", "url"):
+        value = post.get(key)
+        if isinstance(value, str) and extract_redgifs_id(value):
+            return value
+    return None
+
+
 def resolve_reddit_share_url(
     url: str, token: str, user_agent: str, timeout: float, force_ipv4: bool
 ) -> str:
@@ -302,10 +386,34 @@ class RedditEngine(BaseEngine):
         any network or credential use."""
         if not is_reddit_share_url(url):
             return url
-        if not self._client_id or not self._client_secret:
-            raise RedditDownloadError(texts.REDDIT_NOT_CONFIGURED)
-        token = _get_access_token(self._client_id, self._client_secret, self._user_agent, _REQUEST_TIMEOUT)
-        return resolve_reddit_share_url(url, token, self._user_agent, _REQUEST_TIMEOUT, self._force_ipv4)
+        if self._client_id and self._client_secret:
+            try:
+                token = _get_access_token(
+                    self._client_id, self._client_secret, self._user_agent, _REQUEST_TIMEOUT
+                )
+                return resolve_reddit_share_url(
+                    url, token, self._user_agent, _REQUEST_TIMEOUT, self._force_ipv4
+                )
+            except RedditDownloadError as exc:
+                logger.info("Reddit OAuth share resolution failed, trying keyless: %s", exc)
+        return resolve_reddit_share_url_keyless(url, _REQUEST_TIMEOUT, self._force_ipv4)
+
+    def _load_post(self, post_id: str) -> dict:
+        """OAuth when credentials exist, with the keyless archive as a
+        fallback; keyless only otherwise."""
+        if self._client_id and self._client_secret:
+            try:
+                token = _get_access_token(
+                    self._client_id, self._client_secret, self._user_agent, _REQUEST_TIMEOUT
+                )
+                return _fetch_post(post_id, token, self._user_agent, _REQUEST_TIMEOUT, self._force_ipv4)
+            except RedditDownloadError as exc:
+                logger.info("Reddit OAuth fetch failed, trying keyless archive: %s", exc)
+                try:
+                    return _fetch_post_keyless(post_id, _REQUEST_TIMEOUT)
+                except RedditDownloadError:
+                    raise exc from None
+        return _fetch_post_keyless(post_id, _REQUEST_TIMEOUT)
 
     async def download(
         self,
@@ -328,16 +436,13 @@ class RedditEngine(BaseEngine):
     def _download_sync(
         self, url: str, dest_dir: Path, cancel_token: CancellationToken | None
     ) -> DownloadResult:
-        if not self._client_id or not self._client_secret:
-            raise RedditDownloadError(texts.REDDIT_NOT_CONFIGURED)
         url = self.resolve_share_url(url)
         post_id = extract_reddit_id(url)
         if not post_id:
             raise UnsupportedUrlError(texts.UNSUPPORTED_URL)
 
         try:
-            token = _get_access_token(self._client_id, self._client_secret, self._user_agent, _REQUEST_TIMEOUT)
-            post = _fetch_post(post_id, token, self._user_agent, _REQUEST_TIMEOUT, self._force_ipv4)
+            post = self._load_post(post_id)
 
             title = post.get("title")
             media_post = post
@@ -349,7 +454,22 @@ class RedditEngine(BaseEngine):
                 media_post.get("media") or {}
             ).get("reddit_video")
             if not video:
-                raise RedditDownloadError(texts.REDDIT_NO_VIDEO)
+                gif_url = _redgifs_url_of(media_post) or _redgifs_url_of(post)
+                if not gif_url:
+                    raise RedditDownloadError(texts.REDDIT_NO_VIDEO)
+                if cancel_token is not None and cancel_token.is_set():
+                    return DownloadResult(file_paths=[])
+                try:
+                    gif_result = _redgifs_download_sync(
+                        gif_url, dest_dir, self._max_download_size, cancel_token, None, None
+                    )
+                except RedGifsDownloadError as exc:
+                    raise RedditDownloadError(str(exc)) from exc
+                except SSRFBlockedError as exc:
+                    raise UnsupportedUrlError(texts.UNSUPPORTED_URL) from exc
+                if title:
+                    gif_result.title = title
+                return gif_result
 
             if cancel_token is not None and cancel_token.is_set():
                 return DownloadResult(file_paths=[])
