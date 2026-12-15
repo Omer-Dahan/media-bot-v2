@@ -69,7 +69,7 @@ Ground-up rewrite: parallel multi-connection uploads, adaptive provider fallback
 <td width="33%" valign="top">
 
 ### 🎬 Universal Media Ingestion
-Extracts video and audio from **YouTube**, **TikTok**, **Instagram**, **Facebook**, **direct HTTP(S)** links, and finite or currently published live-window **HLS (`.m3u8`)** playlists. Supports YouTube playlists and TikTok/Instagram photo slideshows.
+Extracts video and audio from **YouTube**, **TikTok**, **Instagram**, **Facebook**, **Reddit** (native `v.redd.it` video), **RedGIFs** (watch/ifr links), **direct HTTP(S)** links, and finite or currently published live-window **HLS (`.m3u8`)** playlists. Supports YouTube playlists and TikTok/Instagram photo slideshows.
 
 </td>
 <td width="33%" valign="top">
@@ -417,6 +417,8 @@ media-bot-v2/
 │   │   ├── 📄 direct.py          # Direct HTTP(S) file streaming engine
 │   │   ├── 📄 facebook.py        # Facebook reels and videos engine (curl-cffi impersonation)
 │   │   ├── 📄 instagram.py       # Instagram reels, posts, and carousels engine
+│   │   ├── 📄 reddit.py          # Reddit engine: keyless Arctic Shift metadata, anonymous /s/ share-link resolution, optional OAuth
+│   │   ├── 📄 redgifs.py         # RedGIFs engine (keyless temporary-token public API)
 │   │   ├── 📄 safe_filename.py   # Path traversal defense & Linux byte truncation
 │   │   ├── 📄 ssrf_guard.py      # SSRF validation & redirect IP inspection
 │   │   ├── 📄 tiktok.py          # TikTok video and slideshow engine
@@ -510,6 +512,9 @@ media-bot-v2/
 | `LOG_BACKUP_COUNT` | Logging | Number of rotated log backup files to preserve | `5` |
 | `LOG_TO_CONSOLE` | Logging | Mirror logs to stdout for systemd journal (`journalctl`) | `true` |
 | `FORCE_IPV4` | Network | Force IPv4 connections for yt-dlp (bypasses broken IPv6 routing to YouTube) | `false` |
+| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` | Reddit | Optional OAuth app credentials. Without them Reddit works keyless: post metadata from the Arctic Shift archive (retried on slow cold queries), `/s/` share links resolved anonymously with a browser User-Agent | *unset* |
+| `REDDIT_USER_AGENT` | Reddit | User-Agent for the OAuth path | *unset* |
+| `REDDIT_MAX_HEIGHT` | Reddit | Maximum video height picked for Reddit downloads | `720` |
 | `POTOKEN` | YouTube | Static YouTube Proof-of-Origin token | `None` |
 | `POTOKEN_PROVIDER_URL` | YouTube | Health-check URL for external PO token provider service | `None` |
 | `UV_BIN` | YouTube | Path to the `uv` binary used by the `/admin` yt-dlp updater | found on `PATH` |

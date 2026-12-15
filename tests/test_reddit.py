@@ -438,6 +438,7 @@ def test_keyless_fetch_post_parses_archive_payload():
 
 def test_keyless_fetch_post_unreachable_and_missing():
     with (
+        patch.object(reddit_engine.time, "sleep"),
         patch.object(reddit_engine.requests, "get", side_effect=reddit_engine.requests.ConnectionError()),
         pytest.raises(RedditDownloadError) as e,
     ):
@@ -536,3 +537,48 @@ def test_configured_credentials_use_oauth_not_keyless(tmp_path: Path):
     tok.assert_called_once()
     oauth_fetch.assert_called_once()
     keyless.assert_not_called()
+
+
+class _TextResp(_JsonResp):
+    def __init__(self, status: int, payload=None, text: str = ""):
+        super().__init__(status, payload)
+        self.text = text
+
+
+_COLD_422 = _TextResp(422, None, '{"data":null,"error":"Timeout. Maybe slow down a bit"}')
+
+
+def test_keyless_retries_archive_422_timeout_then_succeeds(caplog):
+    ok = _JsonResp(200, {"data": [{"title": "t"}]})
+    with (
+        patch.object(reddit_engine.time, "sleep") as slept,
+        patch.object(reddit_engine.requests, "get", side_effect=[_COLD_422, ok]) as g,
+        caplog.at_level("WARNING"),
+    ):
+        assert reddit_engine._fetch_post_keyless("abc123") == {"title": "t"}
+    assert g.call_count == 2
+    assert slept.call_count == 1
+    assert "422" in caplog.text and "slow down" in caplog.text
+
+
+def test_keyless_three_failures_give_archive_unreachable():
+    with (
+        patch.object(reddit_engine.time, "sleep"),
+        patch.object(reddit_engine.requests, "get", return_value=_COLD_422) as g,
+        pytest.raises(RedditDownloadError) as e,
+    ):
+        reddit_engine._fetch_post_keyless("abc123")
+    assert g.call_count == 3
+    assert str(e.value) == texts.REDDIT_ARCHIVE_UNREACHABLE
+
+
+def test_keyless_404_is_not_retried():
+    with (
+        patch.object(reddit_engine.time, "sleep") as slept,
+        patch.object(reddit_engine.requests, "get", return_value=_TextResp(404, None, "nope")) as g,
+        pytest.raises(RedditDownloadError) as e,
+    ):
+        reddit_engine._fetch_post_keyless("abc123")
+    assert g.call_count == 1
+    slept.assert_not_called()
+    assert str(e.value) == texts.REDDIT_NOT_FOUND

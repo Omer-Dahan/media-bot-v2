@@ -67,6 +67,8 @@ _DEFAULT_USER_AGENT = "linux:media-bot-v2:1.0 (by /u/media_bot)"
 _TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 _TOKEN_REFRESH_MARGIN_SECONDS = 60
 _REQUEST_TIMEOUT = 15
+_ARCHIVE_TIMEOUT = 40  # cold archive queries are slow; interactive hosts keep 15s
+_ARCHIVE_BACKOFF = (1.0, 2.0)  # sleeps between the 3 attempts
 _ARCHIVE_POSTS_URL = "https://arctic-shift.photon-reddit.com/api/posts/ids"
 # Reddit answers a short UA with 403 on anonymous share-link HEADs.
 _BROWSER_USER_AGENT = (
@@ -236,26 +238,53 @@ def _fetch_post(post_id: str, token: str, user_agent: str, timeout: float, force
         raise RedditDownloadError(texts.REDDIT_NETWORK_ERROR) from exc
 
 
-def _fetch_post_keyless(post_id: str, timeout: float) -> dict:
+def _archive_transient(status: int, body: str) -> bool:
+    """5xx and the archive's own 422 "Timeout. Maybe slow down a bit" (a cold
+    query it aborted; an immediate retry is served from its warm cache)."""
+    return status >= 500 or (status == 422 and "timeout" in body.lower())
+
+
+def _fetch_post_keyless(post_id: str, timeout: float = _ARCHIVE_TIMEOUT) -> dict:
     """Post metadata from the Arctic Shift community archive (no key, no
-    uptime guarantee): one request, Reddit submission JSON shape."""
-    try:
-        response = requests.get(
-            _ARCHIVE_POSTS_URL,
-            params={"ids": post_id},
-            headers={"User-Agent": _BROWSER_USER_AGENT},
-            timeout=timeout,
-        )
-    except requests.RequestException as exc:
-        raise RedditDownloadError(texts.REDDIT_ARCHIVE_UNREACHABLE) from exc
+    uptime guarantee). Transient failures are retried with a short backoff;
+    the concrete cause of each failed attempt is logged at WARNING."""
+    attempts = len(_ARCHIVE_BACKOFF) + 1
+    response = None
+    for attempt in range(1, attempts + 1):
+        cause = ""
+        try:
+            response = requests.get(
+                _ARCHIVE_POSTS_URL,
+                params={"ids": post_id},
+                headers={"User-Agent": _BROWSER_USER_AGENT},
+                timeout=timeout,
+            )
+        except requests.RequestException as exc:
+            response = None
+            cause = f"{type(exc).__name__}: {str(exc)[:200]}"
+        else:
+            status = response.status_code
+            if status < 400 or status == 429:
+                break
+            body = str(getattr(response, "text", "") or "")[:200]
+            cause = f"HTTP {status} {body}"
+            if not _archive_transient(status, body):
+                logger.warning("Arctic Shift lookup for %s failed: %s", post_id, cause)
+                raise RedditDownloadError(
+                    texts.REDDIT_NOT_FOUND if status == 404 else texts.REDDIT_ARCHIVE_UNREACHABLE
+                )
+        logger.warning("Arctic Shift lookup for %s attempt %d/%d failed: %s", post_id, attempt, attempts, cause)
+        if attempt == attempts:
+            raise RedditDownloadError(texts.REDDIT_ARCHIVE_UNREACHABLE)
+        time.sleep(_ARCHIVE_BACKOFF[attempt - 1])
     status = response.status_code
     if status == 429:
+        logger.warning("Arctic Shift lookup for %s rate limited (HTTP 429)", post_id)
         raise RedditDownloadError(texts.REDDIT_RATE_LIMITED)
-    if status >= 400:
-        raise RedditDownloadError(texts.REDDIT_ARCHIVE_UNREACHABLE)
     try:
         data = response.json()["data"]
     except (ValueError, KeyError, TypeError) as exc:
+        logger.warning("Arctic Shift lookup for %s returned an unparsable body: %s", post_id, exc)
         raise RedditDownloadError(texts.REDDIT_ARCHIVE_UNREACHABLE) from exc
     if not isinstance(data, list) or not data or not isinstance(data[0], dict):
         raise RedditDownloadError(texts.REDDIT_NOT_FOUND)
@@ -410,10 +439,10 @@ class RedditEngine(BaseEngine):
             except RedditDownloadError as exc:
                 logger.info("Reddit OAuth fetch failed, trying keyless archive: %s", exc)
                 try:
-                    return _fetch_post_keyless(post_id, _REQUEST_TIMEOUT)
+                    return _fetch_post_keyless(post_id)
                 except RedditDownloadError:
                     raise exc from None
-        return _fetch_post_keyless(post_id, _REQUEST_TIMEOUT)
+        return _fetch_post_keyless(post_id)
 
     async def download(
         self,
