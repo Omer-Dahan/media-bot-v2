@@ -127,6 +127,11 @@ REDDIT_AUTH_FAILED = "❌ הגדרת הגישה לרדיט בשרת שגויה (
 REDDIT_NETWORK_ERROR = "❌ שגיאת רשת בהורדה מרדיט.\n➡️ נסה שוב בעוד מספר רגעים."
 REDDIT_GENERIC_FAILURE = "❌ ההורדה מרדיט נכשלה.\n➡️ נסה שוב או שלח קישור אחר."
 
+REDGIFS_NOT_FOUND = "❌ הסרטון ב-RedGIFs לא נמצא. ייתכן שהוא נמחק או שהקישור שגוי."
+REDGIFS_RATE_LIMITED = "⏳ RedGIFs מגבילה בקשות כרגע.\n➡️ נסה שוב בעוד דקה."
+REDGIFS_NETWORK_ERROR = "❌ שגיאת רשת בהורדה מ-RedGIFs.\n➡️ נסה שוב בעוד מספר רגעים."
+REDGIFS_GENERIC_FAILURE = "❌ ההורדה מ-RedGIFs נכשלה.\n➡️ נסה שוב או שלח קישור אחר."
+
 DOWNLOAD_STARTED = "בקשת ההורדה התקבלה..."
 DOWNLOADING = "מוריד..."
 PROCESSING = "מעבד..."

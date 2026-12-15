@@ -67,6 +67,7 @@ from media_bot_v2.engines.reddit import (
     extract_reddit_id,
     matches_reddit_url,
 )
+from media_bot_v2.engines.redgifs import RedGifsEngine, matches_redgifs_url
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError
 from media_bot_v2.engines.tiktok import TikTokDownloadError, TikTokEngine
 from media_bot_v2.engines.youtube import (
@@ -110,6 +111,7 @@ TIKTOK_HOSTS = ("tiktok.com", "douyin.com")
 INSTAGRAM_HOSTS = ("instagram.com", "instagr.am")
 FACEBOOK_HOSTS = ("facebook.com", "fb.com", "fb.watch", "fb.me")
 REDDIT_HOSTS = ("reddit.com", "redd.it")
+REDGIFS_HOSTS = ("redgifs.com",)
 
 # The quality menu waits at most this long for the real title/duration; past
 # it the menu goes out with its placeholders (see fetch_title_duration).
@@ -158,6 +160,8 @@ def _infer_platform(url: str) -> str:
         return "facebook"
     if _host_matches(url, REDDIT_HOSTS):
         return "reddit"
+    if _host_matches(url, REDGIFS_HOSTS) and matches_redgifs_url(url):
+        return "redgifs"
     return "direct"
 
 
@@ -736,6 +740,9 @@ def register_handlers(
                     cache_key = compute_cache_key(
                         extract_reddit_id(id_url) or job_url, "reddit", delivery.send_as
                     )
+                elif job_platform == "redgifs":
+                    engine = RedGifsEngine(max_download_size=max_download_size, progress=progress)
+                    cache_key = compute_cache_key(job_url, "redgifs", delivery.send_as)
                 else:  # direct
                     if job_quality and job_quality.startswith("hls-window:"):
                         encoded_range = job_quality.removeprefix("hls-window:")
@@ -1476,6 +1483,27 @@ def register_handlers(
                         job_chat_id=event.chat_id,
                         job_url=url,
                         job_platform="reddit",
+                        message=message,
+                        progress=progress,
+                    )
+                    return
+
+                if _host_matches(url, REDGIFS_HOSTS) and matches_redgifs_url(url):
+                    message = await call_with_flood_retry(
+                        event.respond, texts.DOWNLOAD_STARTED, buttons=_cancel_markup()
+                    )
+                    progress = make_progress(
+                        message,
+                        user_id=event.sender_id,
+                        chat_id=event.chat_id,
+                        url=url,
+                        platform="redgifs",
+                    )
+                    await _execute_download(
+                        job_user_id=event.sender_id,
+                        job_chat_id=event.chat_id,
+                        job_url=url,
+                        job_platform="redgifs",
                         message=message,
                         progress=progress,
                     )
