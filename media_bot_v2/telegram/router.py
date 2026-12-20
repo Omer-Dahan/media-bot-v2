@@ -70,6 +70,7 @@ from media_bot_v2.engines.reddit import (
 from media_bot_v2.engines.redgifs import RedGifsEngine, matches_redgifs_url
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError
 from media_bot_v2.engines.tiktok import TikTokDownloadError, TikTokEngine
+from media_bot_v2.engines.x_twitter import XDownloadError, XEngine, matches_x_url, x_cache_id
 from media_bot_v2.engines.youtube import (
     YouTubeDownloadError,
     YouTubeEngine,
@@ -112,6 +113,7 @@ INSTAGRAM_HOSTS = ("instagram.com", "instagr.am")
 FACEBOOK_HOSTS = ("facebook.com", "fb.com", "fb.watch", "fb.me")
 REDDIT_HOSTS = ("reddit.com", "redd.it")
 REDGIFS_HOSTS = ("redgifs.com",)
+X_HOSTS = ("x.com", "twitter.com")
 
 # The quality menu waits at most this long for the real title/duration; past
 # it the menu goes out with its placeholders (see fetch_title_duration).
@@ -162,6 +164,8 @@ def _infer_platform(url: str) -> str:
         return "reddit"
     if _host_matches(url, REDGIFS_HOSTS) and matches_redgifs_url(url):
         return "redgifs"
+    if _host_matches(url, X_HOSTS) and matches_x_url(url):
+        return "x"
     return "direct"
 
 
@@ -743,6 +747,9 @@ def register_handlers(
                 elif job_platform == "redgifs":
                     engine = RedGifsEngine(max_download_size=max_download_size, progress=progress)
                     cache_key = compute_cache_key(job_url, "redgifs", delivery.send_as)
+                elif job_platform == "x":
+                    engine = XEngine(max_download_size=max_download_size, progress=progress)
+                    cache_key = compute_cache_key(x_cache_id(job_url) or job_url, "x", delivery.send_as)
                 else:  # direct
                     if job_quality and job_quality.startswith("hls-window:"):
                         encoded_range = job_quality.removeprefix("hls-window:")
@@ -868,6 +875,7 @@ def register_handlers(
                 InstagramDownloadError,
                 FacebookDownloadError,
                 RedditDownloadError,
+                XDownloadError,
                 DownloadTooLargeError,
                 UnsupportedUrlError,
                 DirectDownloadError,
@@ -1504,6 +1512,27 @@ def register_handlers(
                         job_chat_id=event.chat_id,
                         job_url=url,
                         job_platform="redgifs",
+                        message=message,
+                        progress=progress,
+                    )
+                    return
+
+                if _host_matches(url, X_HOSTS) and matches_x_url(url):
+                    message = await call_with_flood_retry(
+                        event.respond, texts.DOWNLOAD_STARTED, buttons=_cancel_markup()
+                    )
+                    progress = make_progress(
+                        message,
+                        user_id=event.sender_id,
+                        chat_id=event.chat_id,
+                        url=url,
+                        platform="x",
+                    )
+                    await _execute_download(
+                        job_user_id=event.sender_id,
+                        job_chat_id=event.chat_id,
+                        job_url=url,
+                        job_platform="x",
                         message=message,
                         progress=progress,
                     )
