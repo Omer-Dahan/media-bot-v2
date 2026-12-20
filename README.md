@@ -69,7 +69,7 @@ Ground-up rewrite: parallel multi-connection uploads, adaptive provider fallback
 <td width="33%" valign="top">
 
 ### 🎬 Universal Media Ingestion
-Extracts video and audio from **YouTube**, **TikTok**, **Instagram**, **Facebook**, **Reddit** (native `v.redd.it` video), **RedGIFs** (watch/ifr links), **direct HTTP(S)** links, and finite or currently published live-window **HLS (`.m3u8`)** playlists. Supports YouTube playlists and TikTok/Instagram photo slideshows.
+Extracts video and audio from **YouTube**, **TikTok**, **Instagram**, **Facebook**, **X / Twitter**, **Reddit** (native `v.redd.it` video), **RedGIFs** (watch/ifr links), **direct HTTP(S)** links, and finite or currently published live-window **HLS (`.m3u8`)** playlists. Supports YouTube playlists and TikTok/Instagram photo slideshows. X / Twitter links (`x.com` / `twitter.com`, including `www.` and mobile hosts, as `/i/status/<id>` or `/<user>/status/<id>`) have their own engine that needs no API key and no login: it asks FxTwitter first (needs the handle), then vxTwitter (accepts `/i/status/<id>`), then the mes-y.com mirror by tweet id and the monsnode.com mirror by handle search. yt-dlp alone is not used for X. A multi-media tweet downloads every media item.
 
 </td>
 <td width="33%" valign="top">
@@ -137,7 +137,7 @@ Credits deduct strictly by delivered volume (`max(1, ceil(MB / MB_PER_CREDIT))`)
 <td valign="top">
 
 ### 🧭 Classified Failure Messages
-The YouTube bot-check is recognized even with a curly apostrophe in yt-dlp's text, a private/removed video is never blamed on a broken cookie file, and a direct-link HTTP failure is classified by status code (401/403/451 refused, 404/410 gone, 429/5xx busy) with its own Hebrew message and no retry button on a hopeless failure.
+The YouTube bot-check is recognized even with a curly apostrophe in yt-dlp's text, a private/removed video is never blamed on a broken cookie file, and a direct-link HTTP failure is classified by status code (401/403/451 refused, 404/410 gone, 429/5xx busy) with its own Hebrew message and no retry button on a hopeless failure. X / Twitter has its own short Hebrew messages for a tweet that is not found, a protected or suspended account, a tweet with no video, all resolvers being down, and network or generic failures.
 
 </td>
 </tr>
@@ -257,7 +257,7 @@ cp .env.example .env
 # 4 · Verify local environment readiness
 uv run python -m media_bot_v2.preflight
 
-# 5 · Run the complete test suite (1177 passing, 10 skipped as of this writing)
+# 5 · Run the complete test suite (1463 tests collected as of this writing)
 #     the count grows over time, so treat it as a floor, not a fixed target
 uv run pytest -q
 ```
@@ -294,7 +294,7 @@ The bot provides a clean, single-message Hebrew interface in Telegram:
 > The progress bar is a 10-cell moon-phase indicator (🌑 empty → 🌒🌓🌔 partial → 🌕 full) rather than block characters, shown on its own line below the size pair so it renders in plain left-to-right reading order with no bidi control characters involved; it fills toward the right as percent increases, and the last cell only turns 🌕 at exactly 100%. An LRM (U+200E) follows each Hebrew label on the lines above so the digits and units that follow stay left-to-right; the bar/percent line carries no such mark since it has no Hebrew label to anchor.
 
 1. **User Ingestion**: The user sends any supported media link in a **private chat only** - the bot does not respond in groups or channels.
-2. **Quality Selection**: For YouTube URLs, the bot fetches title and duration within 8 seconds and displays an interactive inline quality keyboard (`1080p`, `720p`, `480p`, `360p`, or `🎵 שמע בלבד`). Live HLS (`.m3u8`) links show the currently available DVR window and a range picker before any segment download; forward recording is not supported. Other direct links, TikTok, Instagram, and Facebook start downloading immediately.
+2. **Quality Selection**: For YouTube URLs, the bot fetches title and duration within 8 seconds and displays an interactive inline quality keyboard (`1080p`, `720p`, `480p`, `360p`, or `🎵 שמע בלבד`). Live HLS (`.m3u8`) links show the currently available DVR window and a range picker before any segment download; forward recording is not supported. Other direct links, TikTok, Instagram, Facebook, and X start downloading immediately.
 3. **Live Progress Feedback**: The status message updates in place with a real-time progress bar, speed counter, and ETA. The inline `[ ❌ ביטול ]` button allows the user to abort the transfer cooperatively at any time.
 4. **Delivery & Archiving**: The completed media is delivered with formatted captions, streamable flags, and optional separate subtitle files. The message is quietly archived to the configured `ARCHIVE_CHANNEL`.
 5. **Instant Cache Hits**: Subsequent requests for the same URL and quality are served instantly from the archive channel without re-downloading or consuming credits.
@@ -330,7 +330,7 @@ Production deployment uses `systemd` alongside the required extraction toolchain
 To reliably download YouTube content in production, three components must be active; `media_bot_v2.preflight` checks the first two (section 4 of `docs/DEPLOY.md`) and fails loudly before cutover if they are missing, and also warns when no PO token is configured, the player client is not the measured one, and no external fallback is set:
 1. **JavaScript Runtime**: `node` (>= 22) or `deno` (>= 2.3) installed on the host and present in the systemd service `PATH`. Without one, yt-dlp cannot solve YouTube's signature challenges and YouTube downloads fail outright.
 2. **EJS Solver Package**: `yt-dlp-ejs` (managed by `uv sync`, so a regular `uv sync` keeps it current) which bundles YouTube signature challenge scripts locally.
-3. **Proof-of-Origin (PO) Token**: Either a self-hosted token provider via Docker ([bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider)) configured with `POTOKEN_PROVIDER_URL=http://127.0.0.1:4416`, or a manual static token in `POTOKEN`. Without either, most videos still download, but any that require a PO token fail with a classified Hebrew "PO token required" message instead of succeeding - though on 16/10/2026 the JavaScript-runtime and player-client configuration alone (`YOUTUBE_PLAYER_CLIENT=visionos`, no PO-token provider, no Docker) was sufficient for a full download on the production server, so the PO-token provider is not always required.
+3. **Proof-of-Origin (PO) Token**: Either a self-hosted token provider via Docker ([bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider)) configured with `POTOKEN_PROVIDER_URL=http://127.0.0.1:4416`, or a manual static token in `POTOKEN`. Without either, most videos still download, but any that require a PO token fail with a classified Hebrew "PO token required" message instead of succeeding.
 
 External extraction fallback (TikTok/YouTube) needs its own keys: `YTMP3_API_KEY` and `COBALT_URL` enable the `ytmp3`/`cobalt` YouTube providers (`YOUTUBE_PROVIDERS` sets the order; `DISABLED_PROVIDERS` turns any of them off globally). With none configured, YouTube falls back to local `yt-dlp` only, and `register_handlers()` logs a startup warning that external providers are disabled for the process.
 
@@ -422,6 +422,7 @@ media-bot-v2/
 │   │   ├── 📄 safe_filename.py   # Path traversal defense & Linux byte truncation
 │   │   ├── 📄 ssrf_guard.py      # SSRF validation & redirect IP inspection
 │   │   ├── 📄 tiktok.py          # TikTok video and slideshow engine
+│   │   ├── 📄 x_twitter.py       # X / Twitter engine: FxTwitter, vxTwitter, then mes-y.com / monsnode.com mirrors
 │   │   ├── 📄 youtube.py         # YouTube video, audio, and playlist engine
 │   │   └── 📄 ytdlp_support.py   # yt-dlp transport retries & DownloadGuard size hook
 │   │
@@ -467,7 +468,7 @@ media-bot-v2/
 │   ├── 📄 SPEC.md                # System specification & cutover roadmap
 │   └── 📂 research/              # Provider/engine feasibility research notes
 │
-└── 📂 tests/                     # 🧪 Comprehensive Test Suite (1069 passing, 10 skipped as of this writing)
+└── 📂 tests/                     # 🧪 Comprehensive Test Suite (1463 tests collected as of this writing, including `tests/test_x_twitter.py`)
 ```
 
 </details>
@@ -519,7 +520,7 @@ media-bot-v2/
 | `POTOKEN_PROVIDER_URL` | YouTube | Health-check URL for external PO token provider service | `None` |
 | `UV_BIN` | YouTube | Path to the `uv` binary used by the `/admin` yt-dlp updater | found on `PATH` |
 | `YOUTUBE_COOKIES_FILE` | YouTube | Path to Netscape cookies file for age-gated YouTube content | `None` |
-| `YOUTUBE_PLAYER_CLIENT` | YouTube | Override yt-dlp player client; tested 16/10/2026 on a no-Docker, no-PO-token-provider host - `tv` fails to reload, `mweb` hits a 403 or falls back to the basic format without a GVS PO token, `visionos` downloaded at 100% with no PO token; legacy alias `PLAYER_CLIENT` still works | `None` |
+| `YOUTUBE_PLAYER_CLIENT` | YouTube | Override yt-dlp player client (comma-separated list, passed to yt-dlp as `extractor_args={"youtube": {"player_client": [...], "po_token": [...]}}`; a static `POTOKEN` without a `+` is prefixed with the first client); legacy alias `PLAYER_CLIENT` still works | `None` |
 | `YOUTUBE_JS_RUNTIMES` | YouTube | Comma-separated JS runtimes for `yt-dlp-ejs` challenges; legacy alias `JS_RUNTIMES` still works | `None` (engine falls back to `deno,node`; `bun` is only used if explicitly listed here) |
 | `YOUTUBE_REMOTE_COMPONENTS`| YouTube | Remote solver component loading for `yt-dlp-ejs`; legacy alias `REMOTE_COMPONENTS` still works | `None` |
 | `TIKTOK_COOKIES_FILE` | TikTok | Path to cookie file for TikTok private/regional access | `None` |
