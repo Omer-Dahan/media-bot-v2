@@ -805,14 +805,20 @@ class YouTubeEngine(BaseEngine):
         if self._cookies_file:
             opts["cookiefile"] = self._cookies_file
 
-        client = self._player_client
-        youtube_args = [f"player_client={client}"]
+        # The Python API reads extractor_args as {ie_key: {arg: [values]}},
+        # the parsed form of the CLI's "youtube:player_client=a,b". A list of
+        # "key=value" strings is silently ignored and yt-dlp falls back to its
+        # default clients, so comma-separated values are split into the list.
+        clients = [c.strip() for c in self._player_client.split(",") if c.strip()]
+        youtube_args: dict[str, list[str]] = {"player_client": clients}
         if self._po_token:
             if "+" in self._po_token:
-                youtube_args.append(f"po_token={self._po_token}")
+                # Already "client+token" (possibly several, comma-separated).
+                tokens = [t.strip() for t in self._po_token.split(",") if t.strip()]
             else:
-                primary_client = client.split(",")[0].strip()
-                youtube_args.append(f"po_token={primary_client}+{self._po_token}")
+                # A bare token is bound to the primary player client.
+                tokens = [f"{clients[0]}+{self._po_token}"]
+            youtube_args["po_token"] = tokens
         opts["extractor_args"] = {"youtube": youtube_args}
         return opts
 

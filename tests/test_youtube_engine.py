@@ -356,7 +356,7 @@ async def test_download_omits_cookies_and_po_token_by_default(tmp_path):
 
     assert "cookiefile" not in _FakeYoutubeDL.calls[0]
     assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
-        "youtube": ["player_client=mweb"]
+        "youtube": {"player_client": ["mweb"]}
     }
     assert _FakeYoutubeDL.calls[0]["js_runtimes"] == {"deno": {}, "node": {}}
     assert "remote_components" not in _FakeYoutubeDL.calls[0]
@@ -373,7 +373,7 @@ async def test_download_passes_cookies_file_when_provided(tmp_path):
 
     assert _FakeYoutubeDL.calls[0]["cookiefile"] == cookies_path
     assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
-        "youtube": ["player_client=web,default"]
+        "youtube": {"player_client": ["web", "default"]}
     }
 
 
@@ -386,7 +386,7 @@ async def test_download_passes_po_token_when_provided(tmp_path):
     await engine.download("https://youtu.be/abc12345678", dest_dir=tmp_path)
 
     assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
-        "youtube": ["player_client=mweb", "po_token=mweb+my_po_token_123"]
+        "youtube": {"player_client": ["mweb"], "po_token": ["mweb+my_po_token_123"]}
     }
 
 
@@ -404,7 +404,10 @@ async def test_download_passes_po_token_with_cookies(tmp_path):
 
     assert _FakeYoutubeDL.calls[0]["cookiefile"] == cookies_path
     assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
-        "youtube": ["player_client=web,default", "po_token=web+my_po_token_123"]
+        "youtube": {
+            "player_client": ["web", "default"],
+            "po_token": ["web+my_po_token_123"],
+        }
     }
 
 
@@ -419,7 +422,7 @@ async def test_download_preserves_prefixed_po_token(tmp_path):
     await engine.download("https://youtu.be/abc12345678", dest_dir=tmp_path)
 
     assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
-        "youtube": ["player_client=mweb", "po_token=web.gvs+custom_token_val"]
+        "youtube": {"player_client": ["mweb"], "po_token": ["web.gvs+custom_token_val"]}
     }
 
 
@@ -432,7 +435,7 @@ async def test_download_player_client_override(tmp_path, monkeypatch):
     )
     await engine.download("https://youtu.be/abc12345678", dest_dir=tmp_path)
     assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
-        "youtube": ["player_client=ios"]
+        "youtube": {"player_client": ["ios"]}
     }
 
     _FakeYoutubeDL.results = [_single_video_info(str(tmp_path / "v.mp4"))]
@@ -443,8 +446,79 @@ async def test_download_player_client_override(tmp_path, monkeypatch):
     )
     await engine_env.download("https://youtu.be/abc12345678", dest_dir=tmp_path)
     assert _FakeYoutubeDL.calls[1]["extractor_args"] == {
-        "youtube": ["player_client=android,web"]
+        "youtube": {"player_client": ["android", "web"]}
     }
+
+
+async def test_download_extractor_args_dict_for_configured_clients(tmp_path, monkeypatch):
+    # yt-dlp's Python API ignores a list of "key=value" strings; it needs
+    # {ie: {arg: [values]}} or the configured clients never apply.
+    _FakeYoutubeDL.results = [_single_video_info(str(tmp_path / "v.mp4"))]
+    monkeypatch.setenv("YOUTUBE_PLAYER_CLIENT", "web_embedded, web,ios")
+    engine = YouTubeEngine(quality="720", max_download_size=1_000_000_000)
+
+    await engine.download("https://youtu.be/abc12345678", dest_dir=tmp_path)
+
+    assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
+        "youtube": {"player_client": ["web_embedded", "web", "ios"]}
+    }
+
+
+async def test_download_bare_po_token_binds_to_primary_configured_client(tmp_path):
+    _FakeYoutubeDL.results = [_single_video_info(str(tmp_path / "v.mp4"))]
+    engine = YouTubeEngine(
+        quality="720",
+        max_download_size=1_000_000_000,
+        player_client="web_embedded,web",
+        po_token="tok123",
+    )
+
+    await engine.download("https://youtu.be/abc12345678", dest_dir=tmp_path)
+
+    assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
+        "youtube": {
+            "player_client": ["web_embedded", "web"],
+            "po_token": ["web_embedded+tok123"],
+        }
+    }
+
+
+async def test_download_multi_client_po_tokens_split_into_list(tmp_path):
+    _FakeYoutubeDL.results = [_single_video_info(str(tmp_path / "v.mp4"))]
+    engine = YouTubeEngine(
+        quality="720",
+        max_download_size=1_000_000_000,
+        player_client="web,mweb",
+        po_token="web.gvs+aaa,mweb.gvs+bbb",
+    )
+
+    await engine.download("https://youtu.be/abc12345678", dest_dir=tmp_path)
+
+    assert _FakeYoutubeDL.calls[0]["extractor_args"] == {
+        "youtube": {
+            "player_client": ["web", "mweb"],
+            "po_token": ["web.gvs+aaa", "mweb.gvs+bbb"],
+        }
+    }
+
+
+def test_info_opts_uses_same_extractor_args_dict_shape():
+    engine = YouTubeEngine(
+        quality="720",
+        max_download_size=1_000_000_000,
+        player_client="web_embedded,web",
+        po_token="tok123",
+    )
+
+    opts = engine.info_opts("https://youtu.be/abc12345678")
+
+    assert opts["extractor_args"] == {
+        "youtube": {
+            "player_client": ["web_embedded", "web"],
+            "po_token": ["web_embedded+tok123"],
+        }
+    }
+    assert opts["skip_download"] is True
 
 
 async def test_download_js_runtimes_override(tmp_path, monkeypatch):
