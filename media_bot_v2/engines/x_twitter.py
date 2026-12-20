@@ -7,19 +7,29 @@ rather than swapped for some other item. A bare status link downloads every
 video/GIF in the tweet in order (same as an Instagram carousel), skipping
 photos. A tweet with photos or text only ends with a "no video" message.
 
+When neither resolver yields a downloadable video (age-restricted tweets are
+the usual case: X hides their media from logged-out clients), two mirror
+sites that copied the direct `video.twimg.com` URL are tried: mes-y.com by
+tweet id, then monsnode.com. monsnode is keyed by its own display id, so it
+is searched by the account handle (from the link or a resolver answer) and a
+post is used only when its decoded tweet link names the requested tweet.
+
 Nothing here is cached: every download resolves the tweet afresh, so a
-resolver failure is never remembered as a result.
+resolver or mirror failure is never remembered as a result.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import html as html_lib
 import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -53,6 +63,26 @@ _PATH_RE = re.compile(
     r"(?:/(?P<kind>video|photo)/(?P<index>[1-9]))?/?$"
 )
 _VIDEO_KINDS = ("video", "gif")
+
+_MESY_BASE = "https://mes-y.com"
+_MONSNODE_BASE = "https://monsnode.com"
+# Both mirrors sit behind Cloudflare and expect a browser.
+_MIRROR_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml",
+}
+# Each monsnode candidate costs two requests (post page + link page).
+_MONSNODE_MAX_CANDIDATES = 8
+_MESY_ARTICLE_RE = re.compile(r'<article class="post-detail".*?</article>', re.DOTALL)
+_MESY_TRIGGER_RE = re.compile(r"<a\b[^>]*\bdata-media-open\b[^>]*>")
+_HREF_RE = re.compile(r'\bhref="([^"]+)"')
+_MESY_HANDLE_RE = re.compile(r'<a class="uname" href="/creators/([A-Za-z0-9_]{1,15})"')
+_MESY_TEXT_RE = re.compile(r'<h1 class="post-body">(.*?)</h1>', re.DOTALL)
+_MONSNODE_ITEM_RE = re.compile(r'<a class="ex_user" href="/v(\d{1,20})">([^<]*)</a>')
+_MONSNODE_ANY_RE = re.compile(r'href="/v(\d{1,20})"')
+_MONSNODE_BLOCK_RE = re.compile(r'_d\("([A-Za-z0-9+/=]+)","([A-Za-z0-9+/=]+)","([A-Za-z0-9+/=]+)",\[([0-9,\s]+)\]\)')
 
 
 class XDownloadError(Exception):
@@ -257,6 +287,180 @@ def resolve_tweet(link: XLink) -> XTweet:
     raise XDownloadError(texts.X_RESOLVER_DOWN)
 
 
+def _get_page(url: str, referer: str | None = None) -> tuple[int, str]:
+    """One mirror HTTP call. Transport failures mean "try the next source"."""
+    headers = dict(_MIRROR_HEADERS)
+    if referer:
+        headers["Referer"] = referer
+    try:
+        response = safe_request("GET", url, headers=headers, timeout=_TIMEOUT)
+    except (requests.RequestException, SSRFBlockedError) as exc:
+        raise _ResolverUnavailable(f"{url}: {type(exc).__name__}: {exc}") from exc
+    try:
+        return response.status_code, response.text or ""
+    finally:
+        response.close()
+
+
+def _strip_tags(fragment: str) -> str:
+    return html_lib.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+
+
+def _resolve_mesy(link: XLink, keywords: list[str]) -> XTweet:
+    """mes-y.com/tweets/<id>: the requested tweet is the `post-detail`
+    article; the rest of the page lists other posts of the same account, so
+    only that article is read. An unarchived id answers 404."""
+    status, page = _get_page(f"{_MESY_BASE}/tweets/{link.tweet_id}")
+    if status != 200:
+        raise _ResolverUnavailable(f"mes-y HTTP {status}")
+    article = _MESY_ARTICLE_RE.search(page)
+    if article is None or f"/tweets/{link.tweet_id}\"" not in page:
+        raise _ResolverUnavailable("mes-y: tweet not on page")
+    body = article.group(0)
+    media: list[XMedia] = []
+    for trigger in _MESY_TRIGGER_RE.finditer(body):
+        href = _HREF_RE.search(trigger.group(0))
+        url = html_lib.unescape(href.group(1)) if href else ""
+        media.append(XMedia(kind="video", variants=[url]) if _is_twimg_mp4(url) else XMedia(kind="photo"))
+    if not any(item.kind == "video" for item in media):
+        raise _ResolverUnavailable("mes-y: no video")
+    handle = _MESY_HANDLE_RE.search(body)
+    text = _MESY_TEXT_RE.search(body)
+    return XTweet(
+        tweet_id=link.tweet_id,
+        screen_name=handle.group(1) if handle else link.screen_name,
+        text=_strip_tags(text.group(1)) if text else "",
+        media=media,
+    )
+
+
+def _monsnode_decode(page: str) -> list[str]:
+    """Strings built by the link page's obfuscated JS: three base64 parts
+    joined, base64-decoded again, then XORed with a repeating byte key."""
+    decoded: list[str] = []
+    for block in _MONSNODE_BLOCK_RE.finditer(page):
+        try:
+            joined = b"".join(base64.b64decode(part) for part in block.group(1, 2, 3))
+            raw = base64.b64decode(joined)
+            key = [int(x) for x in block.group(4).split(",") if x.strip()]
+        except (binascii.Error, ValueError):
+            continue
+        if not key:
+            continue
+        decoded.append("".join(chr(byte ^ key[i % len(key)]) for i, byte in enumerate(raw)))
+    return decoded
+
+
+def _monsnode_candidates(listing: str, keyword: str, tweet_id: str) -> list[str]:
+    """Display ids from a search listing, the keyword's own posts first and,
+    among those, ids sharing the longest prefix with the tweet id (they are
+    often derived from it). Ordering only: a post is accepted solely on its
+    decoded tweet link."""
+    items = _MONSNODE_ITEM_RE.findall(listing) or [(d, "") for d in _MONSNODE_ANY_RE.findall(listing)]
+    seen: dict[str, bool] = {}
+    for display_id, user in items:
+        own = user.strip().lower() == keyword.lower()
+        seen[display_id] = seen.get(display_id, False) or own
+
+    def shared_prefix(display_id: str) -> int:
+        n = 0
+        for a, b in zip(display_id, tweet_id, strict=False):
+            if a != b:
+                break
+            n += 1
+        return n
+
+    return sorted(seen, key=lambda d: (not seen[d], -shared_prefix(d)))
+
+
+def _monsnode_post(display_id: str) -> tuple[str | None, XLink | None]:
+    """(direct video URL, tweet the post was copied from) for one post."""
+    post_url = f"{_MONSNODE_BASE}/v.php?d={display_id}"
+    status, page = _get_page(post_url)
+    if status != 200:
+        return None, None
+    go = re.search(rf'href="(/api/go\.php\?d={display_id}&(?:amp;)?s=[0-9a-f]+&(?:amp;)?t=video)"', page)
+    if go is None:
+        return None, None
+    status, page = _get_page(_MONSNODE_BASE + html_lib.unescape(go.group(1)), referer=post_url)
+    if status != 200:
+        return None, None
+    video = tweet = None
+    for value in _monsnode_decode(page):
+        if video is None and _is_twimg_mp4(value):
+            video = value
+        elif tweet is None:
+            tweet = parse_x_url(value)
+    return video, tweet
+
+
+def _resolve_monsnode(link: XLink, keywords: list[str]) -> XTweet:
+    if not keywords:
+        raise _ResolverUnavailable("monsnode: no handle to search, skipped")
+    if link.media_index not in (None, 1):
+        # One monsnode post holds one video; its position in the tweet is unknown.
+        raise _ResolverUnavailable("monsnode: link names a later media item, skipped")
+    for keyword in keywords:
+        status, listing = _get_page(f"{_MONSNODE_BASE}/search.php?search={quote(keyword)}")
+        if status != 200:
+            raise _ResolverUnavailable(f"monsnode search HTTP {status}")
+        for display_id in _monsnode_candidates(listing, keyword, link.tweet_id)[:_MONSNODE_MAX_CANDIDATES]:
+            video, tweet = _monsnode_post(display_id)
+            if video and tweet is not None and tweet.tweet_id == link.tweet_id:
+                return XTweet(
+                    tweet_id=link.tweet_id,
+                    screen_name=tweet.screen_name or keyword,
+                    text="",
+                    media=[XMedia(kind="video", variants=[video])],
+                )
+    raise _ResolverUnavailable("monsnode: no post for this tweet")
+
+
+# Tried in order after both resolvers, with the handles known so far.
+_MIRRORS: tuple[Callable[[XLink, list[str]], XTweet], ...] = (_resolve_mesy, _resolve_monsnode)
+
+
+def _resolve_from_mirrors(link: XLink, keywords: list[str]) -> XTweet | None:
+    failures: list[str] = []
+    for mirror in _MIRRORS:
+        try:
+            tweet = mirror(link, keywords)
+        except _ResolverUnavailable as exc:
+            failures.append(str(exc))
+            continue
+        logger.info("X tweet %s found on mirror %s", link.tweet_id, mirror.__name__)
+        return tweet
+    logger.warning("No X mirror had tweet %s: %s", link.tweet_id, "; ".join(failures))
+    return None
+
+
+def _resolve_media(link: XLink) -> tuple[XTweet, list[tuple[int, XMedia]]]:
+    """Resolvers first; mirrors when they return no downloadable video. When
+    the mirrors miss too, the resolvers' own error is reported."""
+    tweet: XTweet | None = None
+    try:
+        tweet = resolve_tweet(link)
+        return tweet, _select_media(tweet, link)
+    except XDownloadError as exc:
+        error = exc
+    names_photo = (
+        tweet is not None
+        and link.media_index is not None
+        and link.media_index <= len(tweet.media)
+        and tweet.media[link.media_index - 1].kind not in _VIDEO_KINDS
+    )
+    if names_photo:
+        raise error  # a mirror cannot turn a photo into a video
+    keywords: list[str] = []
+    for name in (link.screen_name, tweet.screen_name if tweet else None):
+        if name and name.lower() not in (k.lower() for k in keywords):
+            keywords.append(name)
+    mirrored = _resolve_from_mirrors(link, keywords)
+    if mirrored is None:
+        raise error
+    return mirrored, _select_media(mirrored, link)
+
+
 def _select_media(tweet: XTweet, link: XLink) -> list[tuple[int, XMedia]]:
     """(1-based position, item) pairs to download; never substitutes an item
     the link did not ask for."""
@@ -303,8 +507,7 @@ def _download_sync(url: str, dest_dir: Path, max_size: int | None, cancel_token,
     link = parse_x_url(url)
     if link is None:
         raise UnsupportedUrlError(texts.UNSUPPORTED_URL)
-    tweet = resolve_tweet(link)
-    chosen = _select_media(tweet, link)
+    tweet, chosen = _resolve_media(link)
     handle = tweet.screen_name or "x"
     paths: list[str] = []
     used = 0
