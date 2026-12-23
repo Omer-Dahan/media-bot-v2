@@ -235,6 +235,10 @@ class DirectEngine(BaseEngine):
             # v.redd.it / i.redd.it serve raw media; only the bare short-link
             # host is a post URL owned by the Reddit engine.
             return True
+        if host.endswith(".redgifs.com") and host != "www.redgifs.com":
+            # media.redgifs.com and similar CDN hosts serve raw files; the bare
+            # and www hosts are page URLs owned by the RedGifs engine.
+            return True
         return not any(host == d or host.endswith("." + d) for d in KNOWN_PLATFORM_HOSTS)
 
     async def download(
