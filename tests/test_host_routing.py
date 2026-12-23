@@ -27,3 +27,20 @@ def test_direct_engine_still_matches_unknown_host():
 )
 def test_direct_engine_accepts_raw_media_hosts(url):
     assert DirectEngine().matches(url) is True
+
+
+@pytest.mark.parametrize(
+    ("matcher", "url"),
+    [
+        ("reddit", "https://www.reddit.com/r/test/comments/abc123/title/"),
+        ("tiktok", "https://vm.tiktok.com/ZMabc/"),
+        ("x", "https://mobile.twitter.com/user/status/123"),
+    ],
+)
+def test_per_platform_matchers_use_shared_hosts(matcher, url):
+    from media_bot_v2.engines.reddit import matches_reddit_url
+    from media_bot_v2.engines.x_twitter import matches_x_url
+    from media_bot_v2.providers.tikwm import matches_tiktok_url
+
+    fn = {"reddit": matches_reddit_url, "tiktok": matches_tiktok_url, "x": matches_x_url}[matcher]
+    assert fn(url) is True

@@ -40,6 +40,7 @@ from media_bot_v2.engines.base import (
     UnsupportedUrlError,
 )
 from media_bot_v2.engines.direct import _stream_to_file, run_stream_download
+from media_bot_v2.engines.platform_hosts import X_HOSTS
 from media_bot_v2.engines.safe_filename import build_safe_named_file
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError, safe_request
 from media_bot_v2.telegram import texts
@@ -52,7 +53,7 @@ _TIMEOUT = 20
 _HEADERS = {"User-Agent": "media-bot-v2/1.0", "Accept": "application/json"}
 
 _HOSTS = frozenset(
-    prefix + domain for domain in ("x.com", "twitter.com") for prefix in ("", "www.", "mobile.", "m.")
+    prefix + domain for domain in X_HOSTS for prefix in ("", "www.", "mobile.", "m.")
 )
 # /i/status/<id>, /i/web/status/<id>, /<user>/status/<id>, optionally
 # followed by /video/<n> or /photo/<n> naming one media item (1-based).

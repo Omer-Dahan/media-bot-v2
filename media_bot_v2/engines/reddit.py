@@ -61,8 +61,6 @@ from media_bot_v2.telegram import texts
 
 logger = logging.getLogger(__name__)
 
-REDDIT_HOSTS = ("reddit.com", "redd.it")
-
 _DEFAULT_USER_AGENT = "linux:media-bot-v2:1.0 (by /u/media_bot)"
 _TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 _TOKEN_REFRESH_MARGIN_SECONDS = 60

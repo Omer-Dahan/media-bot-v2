@@ -7,12 +7,11 @@ from urllib.parse import urlparse
 
 import requests
 
+from media_bot_v2.engines.platform_hosts import TIKTOK_HOSTS
 from media_bot_v2.executor import run_in_thread
 from media_bot_v2.providers.base import BaseProvider, ProviderFetchError, ProviderResult
 
 logger = logging.getLogger(__name__)
-
-TIKTOK_HOSTS = ("tiktok.com", "douyin.com")
 
 
 def matches_tiktok_url(url: str) -> bool:
