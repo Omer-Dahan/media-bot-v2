@@ -85,3 +85,22 @@ async def test_last_text_dedupe_across_compact_to_full_switch():
 
     assert message.edits == [compact_text, full_text]
     assert compact_text != full_text
+
+
+class _CompactReporter:
+    def __init__(self, compact: bool):
+        self._compact = compact
+
+    def progress_mode_compact(self, total=None) -> bool:
+        return self._compact
+
+
+def test_all_engines_render_compact_form_when_user_setting_is_on():
+    from media_bot_v2.engines import facebook, instagram, tiktok, youtube
+
+    d = {"status": "downloading", "downloaded_bytes": 1024, "total_bytes": 10 * 1024}
+    for mod in (youtube, facebook, instagram, tiktok):
+        compact = mod.format_progress_text(d, _CompactReporter(True))
+        full = mod.format_progress_text(d, _CompactReporter(False))
+        assert not any(g in compact for g in MOON_GLYPHS), mod.__name__
+        assert any(g in full for g in MOON_GLYPHS), mod.__name__

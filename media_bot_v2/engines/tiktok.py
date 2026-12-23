@@ -171,7 +171,7 @@ class TikTokEngine(BaseEngine):
             guard.check(d)
             if self._progress is None:
                 return
-            text = format_progress_text(d)
+            text = format_progress_text(d, self._progress)
             if text is None:
                 return
             now = time.monotonic()

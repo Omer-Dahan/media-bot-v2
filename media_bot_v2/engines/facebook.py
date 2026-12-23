@@ -42,6 +42,7 @@ from media_bot_v2.engines.base import (
     DownloadTooLargeError,
     UnsupportedUrlError,
 )
+from media_bot_v2.engines.youtube import format_progress_text
 from media_bot_v2.engines.ytdlp_support import (
     TRANSPORT_RETRIES,
     DownloadCancelledSignal,
@@ -55,7 +56,6 @@ from media_bot_v2.engines.ytdlp_support import (
 )
 from media_bot_v2.executor import run_in_thread
 from media_bot_v2.telegram import texts
-from media_bot_v2.telegram.progress_format import format_progress
 
 logger = logging.getLogger(__name__)
 
@@ -344,21 +344,6 @@ def is_retryable_error(message: str | None) -> bool:
     return any(pattern in lowered for pattern in _NETWORK_PATTERNS) or "http error 5" in lowered
 
 
-def format_progress_text(d: dict) -> str | None:
-    status = d.get("status")
-    if status == "downloading":
-        return format_progress(
-            f"⬇️ {texts.DOWNLOADING}",
-            transferred=d.get("downloaded_bytes"),
-            total=d.get("total_bytes") or d.get("total_bytes_estimate"),
-            speed=d.get("speed"),
-            eta=d.get("eta"),
-        )
-    if status == "finished":
-        return texts.PROCESSING
-    return None
-
-
 def _clean_title(raw: str | None) -> str:
     if not raw:
         return "Facebook"
@@ -514,7 +499,7 @@ class FacebookEngine(BaseEngine):
             guard.check(d)
             if self._progress is None:
                 return
-            text = format_progress_text(d)
+            text = format_progress_text(d, self._progress)
             if text is None:
                 return
             now = time.monotonic()
