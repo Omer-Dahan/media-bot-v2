@@ -17,7 +17,7 @@ _ALL_VARIANT_NAMES = [
     "INSTAGRAM_NOT_FOUND_VARIANTS", "FACEBOOK_NOT_FOUND_VARIANTS",
     "INSTAGRAM_PRIVATE_OR_LOGIN_VARIANTS", "FACEBOOK_PRIVATE_OR_LOGIN_VARIANTS",
     "DIRECT_LINK_REFUSED_VARIANTS", "DIRECT_LINK_GONE_VARIANTS", "DIRECT_LINK_SERVER_BUSY_VARIANTS",
-    "DIRECT_FILE_TOO_LARGE_VARIANTS", "DOWNLOAD_FAILED_VARIANTS",
+    "DOWNLOAD_FAILED_VARIANTS",
     "REQUEST_TIMEOUT_EXCEEDED_VARIANTS", "PING_RESULT_VARIANTS",
 ]
 
@@ -69,3 +69,10 @@ def test_resolve_handles_exact_prefixed_and_unknown_text():
 def test_rendered_hopeless_variant_is_still_hopeless():
     for variant in texts.UNSUPPORTED_URL_VARIANTS + texts.INSTAGRAM_PRIVATE_OR_LOGIN_VARIANTS:
         assert is_hopeless_failure(text=variant)
+
+
+def test_format_download_too_large_is_the_canonical_hopeless_text():
+    msg = texts.format_download_too_large(150 * 1024 * 1024, 100 * 1024 * 1024)
+    assert "גדול מדי" in msg
+    assert "150.0MB" in msg and "100.0MB" in msg
+    assert is_hopeless_failure(text=msg)
