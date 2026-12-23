@@ -39,15 +39,6 @@ class ProviderRegistry:
     def get(self, name: str) -> BaseProvider | None:
         return self._providers.get(name.lower())
 
-    def set_platform_order(self, platform: str, order: Iterable[str]) -> None:
-        self._platform_orders[platform.lower()] = [p.lower() for p in order]
-
-    def disable_provider(self, name: str) -> None:
-        self._disabled.add(name.lower())
-
-    def enable_provider(self, name: str) -> None:
-        self._disabled.discard(name.lower())
-
     def get_providers_for_platform(self, platform: str) -> list[BaseProvider]:
         """Return configured providers for platform in priority order, omitting disabled ones."""
         names = self._platform_orders.get(platform.lower(), [])

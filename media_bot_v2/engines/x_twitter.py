@@ -141,11 +141,6 @@ def parse_x_url(url: str) -> XLink | None:
     )
 
 
-def extract_x_id(url: str) -> str | None:
-    link = parse_x_url(url)
-    return link.tweet_id if link else None
-
-
 def x_cache_id(url: str) -> str | None:
     """Cache identity: the tweet id, plus the item number when the link names
     one item (it delivers a different file than the bare status link). Host,

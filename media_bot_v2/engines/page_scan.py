@@ -334,10 +334,3 @@ def scan_page(
         return []
 
     return candidates[:max_candidates]
-
-
-def describe_candidate(candidate: MediaCandidate) -> str:
-    filename = candidate.url.rsplit("/", 1)[-1].split("?", 1)[0] or candidate.url
-    if candidate.height:
-        return f"{candidate.kind} {candidate.height}p · {filename}"
-    return f"{candidate.kind} · {filename}"

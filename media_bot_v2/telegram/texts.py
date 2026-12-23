@@ -116,9 +116,6 @@ FACEBOOK_UNSUPPORTED_MEDIA = (
 FACEBOOK_NETWORK_ERROR = "❌ שגיאת רשת בהורדה מפייסבוק.\n➡️ נסה שוב בעוד מספר רגעים."
 FACEBOOK_GENERIC_FAILURE = "❌ ההורדה מפייסבוק נכשלה.\n➡️ נסה שוב או שלח קישור אחר."
 
-REDDIT_NOT_CONFIGURED = (
-    "🔴 הורדה מרדיט עדיין לא מופעלת בשרת.\n➡️ צריך להוסיף REDDIT_CLIENT_ID ו-REDDIT_CLIENT_SECRET."
-)
 REDDIT_ARCHIVE_UNREACHABLE = (
     "❌ שירות המידע של רדיט לא זמין כרגע.\n➡️ נסה שוב בעוד מספר דקות."
 )
@@ -195,13 +192,8 @@ DOWNLOADING_AUDIO = "🔄 מוריד שמע..."
 YOUTUBE_LINK_EXPIRED = "⏰ פג תוקף הקישור לבחירת איכות.\n➡️ שלח את קישור היוטיוב שוב ובחר איכות מחדש."
 QUEUE_WAIT = "⏳ ממתין לעיבוד..."
 YOUTUBE_QUEUE_WAIT = QUEUE_WAIT
-YOUTUBE_JS_RUNTIME_MISSING = (
-    "⚠️ הורדות יוטיוב עלולות להיכשל: לא נמצא JavaScript runtime בשרת (Node.js או Deno). "
-    "יש להתקין Node.js (גרסה 22+) או Deno (גרסה 2.3+) ולוודא שהם נגישים ב-PATH."
-)
 
 PING_MESSAGE = "בודק פינג..."
-PING_RESULT = "🟢 הבוט פעיל · זמן תגובה: {ms}ms"
 
 DIRECT_FILE_TOO_LARGE = (
     "❌ הקובץ גדול מדי ({size}). מגבלת ההורדה המוגדרת בבוט היא {max_size}.\n"

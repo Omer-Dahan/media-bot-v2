@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from media_bot_v2.engines import page_scan
-from media_bot_v2.engines.page_scan import MediaCandidate, scan_page
+from media_bot_v2.engines.page_scan import scan_page
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError
 
 PAGE_URL = "https://example.com/watch"
@@ -218,15 +218,3 @@ def test_sort_order_video_before_audio_before_hls_height_desc(monkeypatch):
     assert candidates[0].height == 1080
     assert candidates[1].height == 480
 
-
-def test_describe_candidate_is_ascii_label():
-    candidate = MediaCandidate(
-        url="https://cdn.example.com/a.mp4",
-        kind="video",
-        ext=".mp4",
-        height=1080,
-        origin="og",
-    )
-    label = page_scan.describe_candidate(candidate)
-    assert "1080p" in label
-    assert "a.mp4" in label

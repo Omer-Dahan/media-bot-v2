@@ -137,7 +137,3 @@ async def call_with_flood_retry[T](
                         await res
                 except Exception:
                     logger.debug("on_flood_cleared callback failed", exc_info=True)
-
-
-# Alias for readability
-with_flood_retry = call_with_flood_retry

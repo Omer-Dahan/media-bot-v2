@@ -254,13 +254,6 @@ def test_help_text_content_and_structure():
         assert term not in help_text.lower()
 
 
-def test_ping_text_structure():
-    ping_result = texts.PING_RESULT.format(ms=45)
-    assert ping_result == "🟢 הבוט פעיל · זמן תגובה: 45ms"
-    assert len(ping_result) < 100
-    assert "---" not in ping_result
-
-
 async def test_ping_handler_measured_execution():
     client = TelegramClient(MemorySession(), 1, "hash")
     session_factory, credits_service, _ = _setup_test_db()

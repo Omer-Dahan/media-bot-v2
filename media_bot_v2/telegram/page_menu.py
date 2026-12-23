@@ -7,7 +7,6 @@ scanner itself and telegram/router.py for the handlers that wire this in.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from telethon import Button
@@ -23,14 +22,6 @@ _KIND_LABELS = {
 }
 
 _MAX_FILENAME_LEN = 48
-
-
-@dataclass(frozen=True)
-class PendingPageScan:
-    url: str
-    owner_id: int
-    candidates: tuple[MediaCandidate, ...]
-    created_at: float
 
 
 def _filename_for(candidate: MediaCandidate) -> str:
