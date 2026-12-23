@@ -48,6 +48,7 @@ from media_bot_v2.engines.base import (
     RouteAttemptTracker,
     UnsupportedUrlError,
 )
+from media_bot_v2.engines.retry_support import log_and_backoff
 from media_bot_v2.engines.ytdlp_support import (
     TRANSPORT_RETRIES,
     DownloadCancelledSignal,
@@ -911,14 +912,9 @@ class YouTubeEngine(BaseEngine):
                         raise too_large_error(guard.oversize[0]) from exc
                     last_message = str(exc)
                     if attempt < self._max_retries and is_retryable_error(last_message):
-                        logger.warning(
-                            "Retrying YouTube download (attempt %s/%s) for %s: %s",
-                            attempt + 1,
-                            self._max_retries,
-                            url,
-                            last_message,
+                        log_and_backoff(
+                            logger, "YouTube", attempt, self._max_retries, url, last_message, max_delay=8
                         )
-                        time.sleep(min(2**attempt, 8))
                         continue
                     raise YouTubeDownloadError(
                         classify_youtube_error(last_message), original_error=last_message

@@ -28,7 +28,6 @@ import hashlib
 import logging
 import os
 import re
-import time
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 
@@ -42,6 +41,7 @@ from media_bot_v2.engines.base import (
     DownloadTooLargeError,
     UnsupportedUrlError,
 )
+from media_bot_v2.engines.retry_support import log_and_backoff
 from media_bot_v2.engines.youtube import (
     _NETWORK_PATTERNS,
     format_progress_text,  # noqa: F401  (re-exported for tests)
@@ -516,8 +516,7 @@ class FacebookEngine(BaseEngine):
                         raise too_large_error(guard.oversize[0]) from exc
                     last_message = str(exc)
                     if attempt < self._max_retries and is_retryable_error(last_message):
-                        self._log_retry(attempt, url, last_message)
-                        time.sleep(min(2**attempt, 4))
+                        log_and_backoff(logger, "Facebook", attempt, self._max_retries, url, last_message)
                         continue
                     raise FacebookDownloadError(classify_facebook_error(last_message)) from exc
                 except (FacebookDownloadError, DownloadTooLargeError):
@@ -525,19 +524,9 @@ class FacebookEngine(BaseEngine):
                 except Exception as exc:
                     last_message = str(exc)
                     if attempt < self._max_retries and is_retryable_error(last_message):
-                        self._log_retry(attempt, url, last_message)
-                        time.sleep(min(2**attempt, 4))
+                        log_and_backoff(logger, "Facebook", attempt, self._max_retries, url, last_message)
                         continue
                     raise FacebookDownloadError(classify_facebook_error(last_message)) from exc
             raise FacebookDownloadError(classify_facebook_error(last_message))
         finally:
             remove_partial_files(dest_dir)
-
-    def _log_retry(self, attempt: int, url: str, message: str) -> None:
-        logger.warning(
-            "Retrying Facebook download (attempt %s/%s) for %s: %s",
-            attempt + 1,
-            self._max_retries,
-            url,
-            message,
-        )

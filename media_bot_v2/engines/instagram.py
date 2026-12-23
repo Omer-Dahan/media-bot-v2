@@ -18,7 +18,6 @@ import asyncio
 import logging
 import os
 import re
-import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -31,6 +30,7 @@ from media_bot_v2.engines.base import (
     DownloadTooLargeError,
     UnsupportedUrlError,
 )
+from media_bot_v2.engines.retry_support import log_and_backoff
 from media_bot_v2.engines.youtube import (
     _NETWORK_PATTERNS,
     _extract_file_paths,
@@ -338,8 +338,7 @@ class InstagramEngine(BaseEngine):
                         raise too_large_error(guard.oversize[0]) from exc
                     last_message = str(exc)
                     if attempt < self._max_retries and is_retryable_error(last_message):
-                        self._log_retry(attempt, url, last_message)
-                        time.sleep(min(2**attempt, 4))
+                        log_and_backoff(logger, "Instagram", attempt, self._max_retries, url, last_message)
                         continue
                     raise InstagramDownloadError(classify_instagram_error(last_message)) from exc
                 except (InstagramDownloadError, DownloadTooLargeError):
@@ -347,19 +346,9 @@ class InstagramEngine(BaseEngine):
                 except Exception as exc:
                     last_message = str(exc)
                     if attempt < self._max_retries and is_retryable_error(last_message):
-                        self._log_retry(attempt, url, last_message)
-                        time.sleep(min(2**attempt, 4))
+                        log_and_backoff(logger, "Instagram", attempt, self._max_retries, url, last_message)
                         continue
                     raise InstagramDownloadError(classify_instagram_error(last_message)) from exc
             raise InstagramDownloadError(classify_instagram_error(last_message))
         finally:
             remove_partial_files(dest_dir)
-
-    def _log_retry(self, attempt: int, url: str, message: str) -> None:
-        logger.warning(
-            "Retrying Instagram download (attempt %s/%s) for %s: %s",
-            attempt + 1,
-            self._max_retries,
-            url,
-            message,
-        )
