@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from media_bot_v2.engines import direct as direct_module
 from media_bot_v2.engines.base import CancellationToken, DownloadTooLargeError
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError
 from media_bot_v2.providers.base import ProviderResult
@@ -164,7 +165,7 @@ async def test_reports_progress_bar_and_monotonic_percent_with_content_length(
     import media_bot_v2.providers.downloader as downloader_module
 
     monkeypatch.setattr(downloader_module, "_CHUNK_SIZE", 64)
-    monkeypatch.setattr(downloader_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
+    monkeypatch.setattr(direct_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
 
     reporter = _FakeProgressReporter()
     result = await download_provider_media(
@@ -191,7 +192,7 @@ async def test_reports_size_and_speed_without_bar_when_no_content_length(
     import media_bot_v2.providers.downloader as downloader_module
 
     monkeypatch.setattr(downloader_module, "_CHUNK_SIZE", 64)
-    monkeypatch.setattr(downloader_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
+    monkeypatch.setattr(direct_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
 
     reporter = _FakeProgressReporter()
     result = await download_provider_media(
@@ -234,7 +235,7 @@ async def test_cancel_mid_stream_stops_and_reports_no_progress_after(
     import media_bot_v2.providers.downloader as downloader_module
 
     monkeypatch.setattr(downloader_module, "_CHUNK_SIZE", 32)
-    monkeypatch.setattr(downloader_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
+    monkeypatch.setattr(direct_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
 
     reporter = _FakeProgressReporter()
     cancel_token = CancellationToken()
@@ -271,7 +272,7 @@ async def test_progress_reporter_failure_does_not_crash_download(
     import media_bot_v2.providers.downloader as downloader_module
 
     monkeypatch.setattr(downloader_module, "_CHUNK_SIZE", 64)
-    monkeypatch.setattr(downloader_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
+    monkeypatch.setattr(direct_module, "_PROGRESS_THROTTLE_SECONDS", 0.0)
 
     result = await download_provider_media(
         _single_url_result(f"{local_server}/with-length"),

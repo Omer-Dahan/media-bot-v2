@@ -440,6 +440,37 @@ def format_progress_text(d: dict, progress: Any = None) -> str | None:
     return None
 
 
+def make_progress_hook(
+    progress: Any,
+    max_download_size: int | None,
+    loop: asyncio.AbstractEventLoop,
+    cancel_token: CancellationToken | None = None,
+    guard: DownloadGuard | None = None,
+):
+    """yt-dlp progress hook shared by every yt-dlp based engine. `guard.check`
+    runs on every callback; progress edits are throttled and fire-and-forget."""
+    state = {"last_forward": 0.0}
+    guard = guard or DownloadGuard(max_download_size, cancel_token)
+
+    def hook(d: dict) -> None:
+        guard.check(d)
+        if progress is None:
+            return
+        text = format_progress_text(d, progress)
+        if text is None:
+            return
+        now = time.monotonic()
+        if d.get("status") != "downloading" or now - state["last_forward"] >= _PROGRESS_THROTTLE_SECONDS:
+            state["last_forward"] = now
+            try:
+                coro = progress.update(text, is_terminal=False)
+            except TypeError:
+                coro = progress.update(text)
+            asyncio.run_coroutine_threadsafe(coro, loop)
+
+    return hook
+
+
 def _extract_file_paths(entry: dict) -> list[str]:
     downloads = entry.get("requested_downloads")
     if downloads:
@@ -845,26 +876,7 @@ class YouTubeEngine(BaseEngine):
         cancel_token: CancellationToken | None = None,
         guard: DownloadGuard | None = None,
     ):
-        state = {"last_forward": 0.0}
-        guard = guard or DownloadGuard(self._max_download_size, cancel_token)
-
-        def hook(d: dict) -> None:
-            guard.check(d)
-            if self._progress is None:
-                return
-            text = format_progress_text(d, self._progress)
-            if text is None:
-                return
-            now = time.monotonic()
-            if d.get("status") != "downloading" or now - state["last_forward"] >= _PROGRESS_THROTTLE_SECONDS:
-                state["last_forward"] = now
-                try:
-                    coro = self._progress.update(text, is_terminal=False)
-                except TypeError:
-                    coro = self._progress.update(text)
-                asyncio.run_coroutine_threadsafe(coro, loop)
-
-        return hook
+        return make_progress_hook(self._progress, self._max_download_size, loop, cancel_token, guard)
 
     def _download_sync(
         self,

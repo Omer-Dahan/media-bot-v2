@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import threading
@@ -20,10 +19,9 @@ from media_bot_v2.engines.base import (
     DownloadTooLargeError,
     UnsupportedUrlError,
 )
-from media_bot_v2.engines.direct import _stream_to_file
+from media_bot_v2.engines.direct import _stream_to_file, run_stream_download
 from media_bot_v2.engines.safe_filename import build_safe_named_file
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError, safe_request
-from media_bot_v2.executor import run_in_thread
 from media_bot_v2.telegram import texts
 
 logger = logging.getLogger(__name__)
@@ -196,13 +194,4 @@ class RedGifsEngine(BaseEngine):
         dest_dir: Path,
         cancel_token: CancellationToken | None = None,
     ) -> DownloadResult:
-        if not self.matches(url):
-            raise UnsupportedUrlError(texts.UNSUPPORTED_URL)
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        loop = asyncio.get_running_loop() if self._progress is not None else None
-        try:
-            return await run_in_thread(
-                _download_sync, url, dest_dir, self._max_download_size, cancel_token, self._progress, loop
-            )
-        except SSRFBlockedError as exc:
-            raise UnsupportedUrlError(texts.UNSUPPORTED_URL) from exc
+        return await run_stream_download(self, url, dest_dir, cancel_token, _download_sync)

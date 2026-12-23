@@ -42,7 +42,12 @@ from media_bot_v2.engines.base import (
     DownloadTooLargeError,
     UnsupportedUrlError,
 )
-from media_bot_v2.engines.youtube import format_progress_text
+from media_bot_v2.engines.youtube import (
+    _NETWORK_PATTERNS,
+    format_progress_text,  # noqa: F401  (re-exported for tests)
+    is_retryable_error,
+    make_progress_hook,
+)
 from media_bot_v2.engines.ytdlp_support import (
     TRANSPORT_RETRIES,
     DownloadCancelledSignal,
@@ -301,21 +306,6 @@ _ERROR_PATTERNS: tuple[tuple[tuple[str, ...], str], ...] = (
     ),
 )
 
-_NETWORK_PATTERNS = (
-    "connection reset",
-    "connection refused",
-    "connection timed out",
-    "timed out",
-    "urlopen error",
-    "network is unreachable",
-    "no route to host",
-    "temporary failure in name resolution",
-    "read timed out",
-    "connection aborted",
-    "remotedisconnected",
-    "incompleteread",
-)
-
 
 def classify_facebook_error(message: str | None) -> str:
     """Translate yt-dlp / network error message to a precise Hebrew diagnostic.
@@ -334,14 +324,6 @@ def classify_facebook_error(message: str | None) -> str:
         return texts.FACEBOOK_NETWORK_ERROR
     logger.warning("Unclassified Facebook error (details withheld from user): %s", message)
     return texts.FACEBOOK_GENERIC_FAILURE
-
-
-def is_retryable_error(message: str | None) -> bool:
-    """Only network dropouts and 5xx server issues qualify for retry."""
-    if not message:
-        return False
-    lowered = message.lower()
-    return any(pattern in lowered for pattern in _NETWORK_PATTERNS) or "http error 5" in lowered
 
 
 def _clean_title(raw: str | None) -> str:
@@ -492,26 +474,7 @@ class FacebookEngine(BaseEngine):
         cancel_token: CancellationToken | None = None,
         guard: DownloadGuard | None = None,
     ):
-        state = {"last_forward": 0.0}
-        guard = guard or DownloadGuard(self._max_download_size, cancel_token)
-
-        def hook(d: dict) -> None:
-            guard.check(d)
-            if self._progress is None:
-                return
-            text = format_progress_text(d, self._progress)
-            if text is None:
-                return
-            now = time.monotonic()
-            if d.get("status") != "downloading" or now - state["last_forward"] >= _PROGRESS_THROTTLE_SECONDS:
-                state["last_forward"] = now
-                try:
-                    coro = self._progress.update(text, is_terminal=False)
-                except TypeError:
-                    coro = self._progress.update(text)
-                asyncio.run_coroutine_threadsafe(coro, loop)
-
-        return hook
+        return make_progress_hook(self._progress, self._max_download_size, loop, cancel_token, guard)
 
     def _download_sync(
         self,

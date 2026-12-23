@@ -167,9 +167,10 @@ def _report_stream_progress(
     transferred: int,
     total: int | None,
 ) -> None:
-    """Mirrors providers.downloader._report_stream_progress (same
-    fire-and-forget forwarding from a worker thread) so the direct-link
-    engine's streaming GET shows the same bar/speed/ETA as every other route."""
+    """Throttled, fire-and-forget progress forwarding from a worker thread
+    doing a streaming GET. Also used by providers.downloader, so the direct
+    engine and provider fallbacks show the same bar/speed/ETA. A slow or
+    failing progress edit must never block or fail the download itself."""
     now = time.monotonic()
     if now - state["last_forward"] < _PROGRESS_THROTTLE_SECONDS:
         return
@@ -189,6 +190,21 @@ def _report_stream_progress(
     except TypeError:
         coro = progress.update(text)
     asyncio.run_coroutine_threadsafe(coro, loop)
+
+
+async def run_stream_download(engine, url, dest_dir, cancel_token, sync_download) -> DownloadResult:
+    """Shared `download` body for the keyless stream engines (RedGIFs, X):
+    match check, dest dir, optional progress loop, worker thread, SSRF mapping."""
+    if not engine.matches(url):
+        raise UnsupportedUrlError(texts.UNSUPPORTED_URL)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    loop = asyncio.get_running_loop() if engine._progress is not None else None
+    try:
+        return await run_in_thread(
+            sync_download, url, dest_dir, engine._max_download_size, cancel_token, engine._progress, loop
+        )
+    except SSRFBlockedError as exc:
+        raise UnsupportedUrlError(texts.UNSUPPORTED_URL) from exc
 
 
 class DirectEngine(BaseEngine):

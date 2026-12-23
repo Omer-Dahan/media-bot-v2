@@ -18,6 +18,7 @@ from media_bot_v2.engines.content_check import (
     reject_if_not_media_body,
     reject_if_not_media_content_type,
 )
+from media_bot_v2.engines.direct import _report_stream_progress
 from media_bot_v2.engines.safe_filename import (
     build_safe_named_file,
     safe_basename_from_url_path,
@@ -27,47 +28,9 @@ from media_bot_v2.engines.ssrf_guard import safe_request
 from media_bot_v2.executor import run_in_thread
 from media_bot_v2.providers.base import ProviderResult
 from media_bot_v2.telegram import texts
-from media_bot_v2.telegram.progress_format import format_progress
 
 _CHUNK_SIZE = 1024 * 1024
 _DEFAULT_TIMEOUT = 30
-_PROGRESS_THROTTLE_SECONDS = 2.0
-
-
-def _report_stream_progress(
-    progress,
-    loop,
-    state: dict,
-    start_time: float,
-    *,
-    transferred: int,
-    total: int | None,
-) -> None:
-    """Forward a throttled progress update from the worker thread doing the
-    streaming GET to the event loop, mirroring
-    engines.youtube.YouTubeEngine._make_progress_hook so a provider fallback
-    download (no yt-dlp progress_hooks here) looks like the same bot. Purely
-    fire-and-forget - a slow or failing progress edit must never block or
-    fail the download itself."""
-    now = time.monotonic()
-    if now - state["last_forward"] < _PROGRESS_THROTTLE_SECONDS:
-        return
-    state["last_forward"] = now
-    elapsed = now - start_time
-    speed = transferred / elapsed if elapsed > 0 else None
-    eta = (total - transferred) / speed if (total is not None and speed) else None
-    text = format_progress(
-        f"⬇️ {texts.DOWNLOADING}",
-        transferred=transferred,
-        total=total,
-        speed=speed,
-        eta=eta,
-    )
-    try:
-        coro = progress.update(text, is_terminal=False)
-    except TypeError:
-        coro = progress.update(text)
-    asyncio.run_coroutine_threadsafe(coro, loop)
 
 
 _DEFAULT_EXT_BY_MEDIA_TYPE = {"video": ".mp4", "audio": ".mp3", "photo": ".jpg"}
