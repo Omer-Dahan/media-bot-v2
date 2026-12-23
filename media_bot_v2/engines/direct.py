@@ -42,6 +42,7 @@ from media_bot_v2.engines.hls import (
     download_hls,
     looks_like_hls_body,
 )
+from media_bot_v2.engines.platform_hosts import KNOWN_PLATFORM_HOSTS
 from media_bot_v2.engines.safe_filename import safe_basename_from_url_path, within_directory
 from media_bot_v2.engines.ssrf_guard import SSRFBlockedError, safe_request
 from media_bot_v2.executor import run_in_thread
@@ -51,19 +52,6 @@ from media_bot_v2.telegram.progress_format import format_progress
 logger = logging.getLogger(__name__)
 
 _URL_RE = re.compile(r"^https?://", re.IGNORECASE)
-_KNOWN_PLATFORM_DOMAINS = (
-    "youtube.com",
-    "youtu.be",
-    "tiktok.com",
-    "douyin.com",
-    "instagram.com",
-    "instagr.am",
-    "facebook.com",
-    "fb.com",
-    "fb.watch",
-    "fb.me",
-    "reddit.com",
-)
 _CHUNK_SIZE = 1024 * 1024
 _REQUEST_TIMEOUT = 30
 _PROGRESS_THROTTLE_SECONDS = 2.0
@@ -243,7 +231,11 @@ class DirectEngine(BaseEngine):
             return False
         if not host:
             return False
-        return not any(host == d or host.endswith("." + d) for d in _KNOWN_PLATFORM_DOMAINS)
+        if host.endswith(".redd.it"):
+            # v.redd.it / i.redd.it serve raw media; only the bare short-link
+            # host is a post URL owned by the Reddit engine.
+            return True
+        return not any(host == d or host.endswith("." + d) for d in KNOWN_PLATFORM_HOSTS)
 
     async def download(
         self,

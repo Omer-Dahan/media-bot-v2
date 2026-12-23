@@ -61,6 +61,15 @@ from media_bot_v2.engines.instagram import (
     matches_instagram_url,
 )
 from media_bot_v2.engines.page_scan import MediaCandidate, scan_page
+from media_bot_v2.engines.platform_hosts import (
+    FACEBOOK_HOSTS,
+    INSTAGRAM_HOSTS,
+    REDDIT_HOSTS,
+    REDGIFS_HOSTS,
+    TIKTOK_HOSTS,
+    X_HOSTS,
+    YOUTUBE_HOSTS,
+)
 from media_bot_v2.engines.reddit import (
     RedditDownloadError,
     RedditEngine,
@@ -107,13 +116,6 @@ from media_bot_v2.telegram.uploader import TelethonUploader
 logger = logging.getLogger(__name__)
 
 URL_RE = re.compile(r"https?://\S+")
-YOUTUBE_HOSTS = ("youtube.com", "youtu.be")
-TIKTOK_HOSTS = ("tiktok.com", "douyin.com")
-INSTAGRAM_HOSTS = ("instagram.com", "instagr.am")
-FACEBOOK_HOSTS = ("facebook.com", "fb.com", "fb.watch", "fb.me")
-REDDIT_HOSTS = ("reddit.com", "redd.it")
-REDGIFS_HOSTS = ("redgifs.com",)
-X_HOSTS = ("x.com", "twitter.com")
 
 # The quality menu waits at most this long for the real title/duration; past
 # it the menu goes out with its placeholders (see fetch_title_duration).
